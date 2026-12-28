@@ -1640,7 +1640,7 @@ final class LocationManager: ObservableObject {
 // MARK: - View
 
 /// The Location page: a map to pick a point, and the controls that push it to
-/// the device. Pushed from Tools, whose `NavigationStack` this relies on.
+/// the device. Pushed from Settings, whose `NavigationStack` this relies on.
 struct LocationView: View {
     @Environment(Engine.self) private var engine
     /// Observed so labels redraw when the language changes.

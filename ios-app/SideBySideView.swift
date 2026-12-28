@@ -2034,7 +2034,7 @@ final class SideBySideManager: ObservableObject {
 /// Side by Side, one page at a time: a welcome, what to install, the Apple
 /// ID, getting their iPhone ready, then the run, with what
 /// their iPhone asks for shown as it comes up, and what's left on their side
-/// once it's done. Pushed from Tools, whose `NavigationStack` this relies on.
+/// once it's done. Pushed from Settings, whose `NavigationStack` this relies on.
 struct SideBySideView: View {
     /// Observed so labels redraw when the language changes.
     @EnvironmentObject private var loc: Localizer

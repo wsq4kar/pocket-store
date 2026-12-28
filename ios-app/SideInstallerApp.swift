@@ -4,8 +4,6 @@ import SwiftUI
 struct SideInstallerApp: App {
     // The one engine, handed to every screen through the environment.
     @State private var engine = Engine.shared
-    // Checks GitHub for a newer release and drives the update banner.
-    @StateObject private var updateChecker = UpdateChecker()
     // Held here so every screen redraws when the language setting changes.
     @StateObject private var localizer = Localizer.shared
     // The saved Apple IDs, shared by every screen that signs in.
@@ -38,13 +36,11 @@ struct SideInstallerApp: App {
                 if hasAcceptedTOS && hasCompletedAccountSetup {
                     RootView()
                         .environment(engine)
-                        .environmentObject(updateChecker)
                         .environmentObject(localizer)
                         .environmentObject(accounts)
-                        .task { await updateChecker.check() }
                         .transition(.opacity)
                 } else {
-                    // The terms, the sideinstaller.net question and the Apple
+                    // The terms, where this copy came from and the Apple
                     // ID, a page each; the pages move among themselves.
                     SetupView()
                         .environmentObject(localizer)
@@ -60,7 +56,7 @@ struct SideInstallerApp: App {
             // Every switch in the app clicks on and off.
             .toggleStyle(SoundingToggleStyle())
             // Files opened in the app (share sheet, "Open with", other apps), as
-            // an alternative to the document picker, and `sideinstaller://`
+            // an alternative to the document picker, and `pocketstore://`
             // links, which ask before doing anything.
             .onOpenURL { url in
                 guard url.isFileURL else {

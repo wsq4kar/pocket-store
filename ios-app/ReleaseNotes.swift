@@ -239,19 +239,14 @@ final class ReleaseNotesStore: ObservableObject {
 
 // MARK: - View
 
-/// The version log: each release's notes from GitHub, newest first, with the
-/// version this iPhone runs and any newer ones marked. Opened from About and
-/// from the update banner.
+/// The version log of the app this one is a fork of: each SideInstaller
+/// release's notes from GitHub, newest first. Opened from About.
 struct ReleaseNotesView: View {
     /// Observed so labels redraw when the language changes.
     @EnvironmentObject private var loc: Localizer
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @ObservedObject private var store = ReleaseNotesStore.shared
-
-    /// This build's marketing version, e.g. "2.2.0".
-    private let currentVersion =
-        (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0"
 
     var body: some View {
         NavigationStack {
@@ -291,7 +286,7 @@ struct ReleaseNotesView: View {
         case .loaded(let releases):
             LazyVStack(spacing: 16) {
                 ForEach(releases) { release in
-                    ReleaseCard(release: release, tag: tag(for: release))
+                    ReleaseCard(release: release)
                 }
             }
         }
@@ -314,19 +309,11 @@ struct ReleaseNotesView: View {
             }
         }
     }
-
-    private func tag(for release: ReleaseNote) -> String? {
-        if UpdateChecker.isNewer(release.version, than: currentVersion) { return L("New") }
-        if !UpdateChecker.isNewer(currentVersion, than: release.version) { return L("Installed") }
-        return nil
-    }
 }
 
 /// One release: its version, date and notes.
 private struct ReleaseCard: View {
     let release: ReleaseNote
-    /// "New" or "Installed", next to the version.
-    let tag: String?
 
     @Environment(\.openURL) private var openURL
 
@@ -336,7 +323,6 @@ private struct ReleaseCard: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(release.version)
                         .font(.headline.monospacedDigit())
-                    if let tag { VersionTag(text: tag) }
                     Spacer(minLength: 8)
                     if let date = release.published {
                         Text(date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted)
@@ -396,21 +382,5 @@ private struct ReleaseCard: View {
                 .font(.subheadline)
                 .fixedSize(horizontal: false, vertical: true)
         }
-    }
-}
-
-/// "New" / "Installed" next to a version, drawn like `BetaBadge`.
-private struct VersionTag: View {
-    var text: String
-
-    var body: some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(Theme.accent)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(Theme.accent.opacity(0.35), lineWidth: 1))
-            .fixedSize()
     }
 }

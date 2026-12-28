@@ -19,7 +19,7 @@
 # Nothing is signed and nothing is sent to Apple.
 #
 # Config, all overridable by env:
-#   BUNDLE_ID   bundle id of the exported app (default: com.frizzlem.sideinstaller)
+#   BUNDLE_ID   bundle id of the exported app (default: com.wsq4kar.pocketstore)
 #   OUTPUT_DIR  skip the question and save there, named as in the run folder
 #   REVEAL      1 = select the .ipa in Finder when done, 0 = don't (default: 1)
 #   XCODEPROJ   Xcode project to copy in, instead of picking one as above
@@ -29,7 +29,7 @@
 #               iPhone Duo shows full screen)
 set -euo pipefail
 
-BUNDLE_ID="${BUNDLE_ID:-com.frizzlem.sideinstaller}"
+BUNDLE_ID="${BUNDLE_ID:-com.wsq4kar.pocketstore}"
 OUTPUT_DIR="${OUTPUT_DIR:-}"
 REVEAL="${REVEAL:-1}"
 CACHE_DIR="${CACHE_DIR:-$HOME/Library/Caches/SideInstallerExport}"

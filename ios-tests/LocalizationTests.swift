@@ -9,7 +9,7 @@ struct LocalizationTests {
     private let tables = [
         "Spanish": spanishStrings, "Italian": italianStrings, "Vietnamese": vietnameseStrings,
         "French": frenchStrings, "Chinese": chineseStrings, "Japanese": japaneseStrings,
-        "Korean": koreanStrings, "Portuguese": portugueseStrings, "Turkish": turkishStrings,
+        "Korean": koreanStrings, "Portuguese": portugueseStrings, "Russian": russianStrings, "Turkish": turkishStrings,
     ]
 
     @Test("What a key says before its | never shows")

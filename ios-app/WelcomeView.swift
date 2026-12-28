@@ -25,7 +25,7 @@ enum SetupPage: Int, CaseIterable, Hashable {
 /// segment for each. Moving on, the page's objects slide out to the left one
 /// after another while the next page's come in from the right.
 ///
-/// The terms and the sideinstaller.net answer are kept as soon as they're
+/// The terms and the answer about this copy are kept as soon as they're
 /// given, so setup left halfway resumes at the page it stopped on. The Apple
 /// ID page ends it: Continue saves the account, and "Set this up later" skips
 /// it; either sets `hasCompletedAccountSetup` and the app opens.
@@ -156,11 +156,12 @@ private struct TermsPage: View {
                 logo
                     .setupObject(0)
                 VStack(spacing: 8) {
-                    Text("SideInstaller")
+                    Text(AppBrand.name)
                         .font(.system(size: 40, weight: .semibold))
                         .foregroundStyle(.primary)
-                    Text(L("an app by Frizzle & Cyberfilo"))
+                    Text(AppBrand.credit)
                         .font(.body)
+                        .multilineTextAlignment(.center)
                         .foregroundStyle(.secondary)
                 }
                 .setupObject(1)
@@ -256,7 +257,7 @@ private struct TermsPage: View {
     }
 }
 
-/// Page 2: was this copy downloaded from sideinstaller.net? "No" turns the
+/// Page 2: is this copy the owner's own build? "No" turns the
 /// page into the warning, with Back to answer again; the bar stays where it
 /// is, as the answer is still to come.
 private struct SourcePage: View {

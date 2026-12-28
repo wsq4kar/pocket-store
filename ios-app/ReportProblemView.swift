@@ -116,7 +116,7 @@ struct ReportProblemView: View {
     private var crashSection: some View {
         Section {
             ForEach(ownCrashes.crashes) { crash in
-                crashToggle(id: crash.id, title: "SideInstaller",
+                crashToggle(id: crash.id, title: AppBrand.name,
                             detail: "\(Self.dateText(crash.date)) · \(crash.summary)")
             }
             ForEach(deviceCrashes ?? []) { crash in

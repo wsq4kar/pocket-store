@@ -112,7 +112,7 @@ final class InstallActivity {
         paused = false
         endedBeforeTask = nil
         source = engine.installSource
-        buildName = engine.resignedItself ? "SideInstaller"
+        buildName = engine.resignedItself ? AppBrand.name
             : source == .custom
             ? engine.customIPAName.map { ($0 as NSString).deletingPathExtension } ?? source.displayName
             : source.displayName

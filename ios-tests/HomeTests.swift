@@ -1,0 +1,128 @@
+import Foundation
+import Testing
+@testable import SideInstaller
+
+/// The Apps screen's grid, the days left, and the reminder. Bundle IDs and
+/// teams are made up.
+@MainActor
+@Suite("Apps screen")
+struct HomeTests {
+
+    private static let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private static let day: TimeInterval = 86_400
+
+    private var utc: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+        return calendar
+    }
+
+    private func record(_ bundleID: String, name: String = "App", days: Double? = nil) -> RenewalRecord {
+        RenewalRecord(bundleID: bundleID, name: name, version: "1.0",
+                      expires: days.map { Self.now.addingTimeInterval($0 * Self.day) })
+    }
+
+    private func listing(_ bundleID: String, name: String, version: String = "1.0",
+                         minimumOS: String = "15.0", source: String = "a") throws -> SourceListing {
+        let json = """
+        {"name": "Test", "apps": [
+          {"bundleIdentifier": "\(bundleID)", "name": "\(name)", "versions": [
+            {"version": "\(version)", "minOSVersion": "\(minimumOS)",
+             "downloadURL": "https://example.com/\(source)/\(version).ipa"}]}
+        ]}
+        """
+        let decoded = try JSONDecoder().decode(AppSource.self, from: Data(json.utf8))
+        return SourceListing(app: try #require(decoded.apps.first),
+                             sourceURL: try #require(URL(string: "https://example.com/\(source).json")),
+                             sourceName: source, installedVersion: nil)
+    }
+
+    // MARK: Grid
+
+    @Test("An installed app takes its source's place, and the one that runs out first leads")
+    func installedApps() throws {
+        let content = HomeGrid.content(
+            mine: [record("com.example.one.ABCDE12345", name: "One", days: 6),
+                   record("com.example.two.ABCDE12345", name: "Two", days: 1)],
+            others: [],
+            listings: [try listing("com.example.one", name: "One"),
+                       try listing("com.example.three", name: "Three")])
+        #expect(content.installed.map(\.name) == ["Two", "One"])
+        #expect(content.installed.last?.listing?.app.bundleIdentifier == "com.example.one")
+        #expect(content.available.map(\.name) == ["Three"])
+    }
+
+    @Test("Another tool's app shows only where a source has it")
+    func otherTools() throws {
+        let content = HomeGrid.content(
+            mine: [],
+            others: [record("com.example.one.ABCDE12345", name: "One"), record("com.example.else", name: "Else")],
+            listings: [try listing("com.example.one", name: "One")])
+        #expect(content.installed.map(\.name) == ["One"])
+        #expect(content.available.isEmpty)
+    }
+
+    @Test("An app in two sources is offered once, in the newest version that runs here")
+    func newestThatRuns() throws {
+        let content = HomeGrid.content(mine: [], others: [], listings: [
+            try listing("com.example.one", name: "One", version: "1.2", source: "a"),
+            try listing("com.example.one", name: "One", version: "1.10", source: "b"),
+            try listing("com.example.one", name: "One", version: "3.0", minimumOS: "99.0", source: "c"),
+        ])
+        #expect(content.available.count == 1)
+        #expect(content.available.first?.listing?.app.latest?.version == "1.10")
+    }
+
+    // MARK: Days left
+
+    @Test("The app that runs out first gives the days left; an expired one comes before all")
+    func state() {
+        let soon = record("b", days: 2), later = record("a", days: 5)
+        #expect(RenewalState.of([], now: Self.now, calendar: utc) == .nothing)
+        #expect(RenewalState.of([record("c")], now: Self.now, calendar: utc) == .nothing)
+        #expect(RenewalState.of([later, soon], now: Self.now, calendar: utc) == .days(2, first: soon))
+        #expect(RenewalState.of([later, record("d", days: -1)], now: Self.now, calendar: utc) == .expired(count: 1))
+    }
+
+    @Test("Russian counts days in three forms, English in two")
+    func forms() {
+        for count in [1, 21, 101] { #expect(DaysLeft.form(of: count, in: .russian) == .one) }
+        for count in [2, 4, 22] { #expect(DaysLeft.form(of: count, in: .russian) == .few) }
+        for count in [0, 5, 7, 11, 12, 14, 111] { #expect(DaysLeft.form(of: count, in: .russian) == .many) }
+        #expect(DaysLeft.form(of: 1, in: .english) == .one)
+        #expect(DaysLeft.form(of: 21, in: .english) == .many)
+    }
+
+    // MARK: Reminder
+
+    @Test("The reminder comes two days before, or twelve hours before when that has gone by")
+    func reminder() {
+        let far = RenewalReminder.next(for: [record("a", days: 7), record("b", days: 5)], now: Self.now)
+        #expect(far?.app.bundleID == "b")
+        #expect(far?.date == Self.now.addingTimeInterval(3 * Self.day))
+        let near = RenewalReminder.next(for: [record("a", days: 1)], now: Self.now)
+        #expect(near?.date == Self.now.addingTimeInterval(Self.day / 2))
+        let tooLate = RenewalReminder.next(for: [record("a", days: 0.25)], now: Self.now)
+        #expect(tooLate?.date == nil)
+        let none = RenewalReminder.next(for: [record("a", days: -1), record("b")], now: Self.now)
+        #expect(none?.date == nil)
+    }
+
+    @Test("This app's own copy is added, or replaces an older reading of it")
+    func ownCopy() {
+        let own = record("own", days: 7)
+        #expect(RenewalStore.withOwnCopy([], own: own) == [own])
+        #expect(RenewalStore.withOwnCopy([record("own", days: 3)], own: own) == [own])
+        let newer = record("own", days: 9)
+        #expect(RenewalStore.withOwnCopy([newer], own: own) == [newer])
+        #expect(RenewalStore.withOwnCopy([newer], own: nil) == [newer])
+    }
+
+    @Test("This app signs itself under the bundle ID it had before the team's was added")
+    func unsignedBundleID() {
+        #expect(SelfResign.unsignedBundleID(of: "com.example.app.ABCDE12345", team: "ABCDE12345") == "com.example.app")
+        #expect(SelfResign.unsignedBundleID(of: "com.example.app", team: "ABCDE12345") == nil)
+        #expect(SelfResign.unsignedBundleID(of: "com.example.app.ABCDE12345", team: "ZZZZZ99999") == nil)
+        #expect(SelfResign.unsignedBundleID(of: "com.example.app", team: "") == nil)
+    }
+}

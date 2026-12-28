@@ -35,7 +35,9 @@ struct ProblemReport {
     let logLines: [String]
     let created = Date()
 
-    static let repository = "FrizzleM/SideInstaller"
+    /// The fork's own repository, which is private: upstream can't act on
+    /// problems of a changed copy.
+    static let repository = "wsq4kar/pocket-store"
 
     /// A Side by Side run, for a report opened from its page: the Install
     /// tab's app, failed step and error belong to another run, on this iPhone.
@@ -73,7 +75,7 @@ struct ProblemReport {
             error = engine.lastErrorWithoutFileName ?? engine.lastError
         }
         var details = [
-            Detail(label: "SideInstaller", value: appVersion),
+            Detail(label: AppBrand.name, value: appVersion),
             Detail(label: "iOS", value: osVersion),
             Detail(label: "Device", value: deviceModel),
             app,
@@ -291,7 +293,7 @@ struct ProblemReport {
     /// in LiveContainer's own, under the guest's data folder.
     static func reportsFolder(onMyIPhone: String) -> String {
         guard let home = getenv("LC_HOME_PATH").map({ String(cString: $0) }) else {
-            return "\(onMyIPhone) › SideInstaller › Reports"
+            return "\(onMyIPhone) › \(AppBrand.name) › Reports"
         }
         let documents = URL(fileURLWithPath: home).appendingPathComponent("Documents")
             .resolvingSymlinksInPath().path + "/"

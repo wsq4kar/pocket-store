@@ -289,13 +289,13 @@ struct SigningIdentityTests {
     @Test("Re-signed SideInstaller gets a bundle ID of its own")
     func selfResignBundleIDs() {
         // The team at the end, as SideStore and iLoader name it, is swapped.
-        #expect(SelfResign.bundleID(replacing: "com.frizzlem.sideinstaller.FREETEAM01", oldTeam: "FREETEAM01",
-                                    newTeam: "PAIDTEAM02") == "com.frizzlem.sideinstaller.PAIDTEAM02")
+        #expect(SelfResign.bundleID(replacing: "com.wsq4kar.pocketstore.FREETEAM01", oldTeam: "FREETEAM01",
+                                    newTeam: "PAIDTEAM02") == "com.wsq4kar.pocketstore.PAIDTEAM02")
         // Without one, the new team is added.
-        #expect(SelfResign.bundleID(replacing: "com.frizzlem.sideinstaller", oldTeam: "FREETEAM01",
-                                    newTeam: "PAIDTEAM02") == "com.frizzlem.sideinstaller.PAIDTEAM02")
-        #expect(SelfResign.bundleID(replacing: "com.frizzlem.sideinstaller", oldTeam: nil,
-                                    newTeam: "PAIDTEAM02") == "com.frizzlem.sideinstaller.PAIDTEAM02")
+        #expect(SelfResign.bundleID(replacing: "com.wsq4kar.pocketstore", oldTeam: "FREETEAM01",
+                                    newTeam: "PAIDTEAM02") == "com.wsq4kar.pocketstore.PAIDTEAM02")
+        #expect(SelfResign.bundleID(replacing: "com.wsq4kar.pocketstore", oldTeam: nil,
+                                    newTeam: "PAIDTEAM02") == "com.wsq4kar.pocketstore.PAIDTEAM02")
         // Extensions follow the app; anything else stays.
         #expect(SelfResign.renamed("a.b.Live", from: "a.b", to: "a.c") == "a.c.Live")
         #expect(SelfResign.renamed("a.b", from: "a.b", to: "a.c") == "a.c")
@@ -304,10 +304,12 @@ struct SigningIdentityTests {
 
     @Test("Updates tell SideInstaller's builds apart and land over this copy")
     func selfUpdates() throws {
-        #expect(SelfResign.isSideInstaller(bundleID: "com.frizzlem.sideinstaller"))
-        #expect(SelfResign.isSideInstaller(bundleID: "com.frizzlem.sideinstaller.ABCDE12345"))
-        #expect(!SelfResign.isSideInstaller(bundleID: "com.frizzlem.sideinstallerx"))
+        #expect(SelfResign.isSideInstaller(bundleID: "com.wsq4kar.pocketstore"))
+        #expect(SelfResign.isSideInstaller(bundleID: "com.wsq4kar.pocketstore.ABCDE12345"))
+        #expect(!SelfResign.isSideInstaller(bundleID: "com.wsq4kar.pocketstorex"))
         #expect(!SelfResign.isSideInstaller(bundleID: "com.SideStore.SideStore"))
+        // Upstream's build is another app: it never replaces this one.
+        #expect(!SelfResign.isSideInstaller(bundleID: "com.frizzlem.sideinstaller"))
         // Without a profile to say who signed this copy (the simulator), an
         // update signs over it, under its bundle ID.
         let info = try SigningIdentityStore.inspect(p12: p12, password: password, profile: profile)
@@ -321,16 +323,16 @@ struct SigningIdentityTests {
         let appex = app.appendingPathComponent("PlugIns/Live.appex")
         try fm.createDirectory(at: appex, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: app.deletingLastPathComponent()) }
-        let main: NSDictionary = ["CFBundleIdentifier": "com.frizzlem.sideinstaller",
-                                  "BGTaskSchedulerPermittedIdentifiers": ["com.frizzlem.sideinstaller.install.*"]]
+        let main: NSDictionary = ["CFBundleIdentifier": "com.wsq4kar.pocketstore",
+                                  "BGTaskSchedulerPermittedIdentifiers": ["com.wsq4kar.pocketstore.install.*"]]
         try main.write(to: app.appendingPathComponent("Info.plist"))
-        try (["CFBundleIdentifier": "com.frizzlem.sideinstaller.LiveActivity"] as NSDictionary)
+        try (["CFBundleIdentifier": "com.wsq4kar.pocketstore.LiveActivity"] as NSDictionary)
             .write(to: appex.appendingPathComponent("Info.plist"))
-        try SelfResign.renameBundle(at: app, from: "com.frizzlem.sideinstaller", to: "com.frizzlem.sideinstaller.TEAM123456")
-        #expect(SelfResign.bundleID(ofAppAt: app) == "com.frizzlem.sideinstaller.TEAM123456")
-        #expect(SelfResign.bundleID(ofAppAt: appex) == "com.frizzlem.sideinstaller.TEAM123456.LiveActivity")
+        try SelfResign.renameBundle(at: app, from: "com.wsq4kar.pocketstore", to: "com.wsq4kar.pocketstore.TEAM123456")
+        #expect(SelfResign.bundleID(ofAppAt: app) == "com.wsq4kar.pocketstore.TEAM123456")
+        #expect(SelfResign.bundleID(ofAppAt: appex) == "com.wsq4kar.pocketstore.TEAM123456.LiveActivity")
         let tasks = NSDictionary(contentsOf: app.appendingPathComponent("Info.plist"))?["BGTaskSchedulerPermittedIdentifiers"] as? [String]
-        #expect(tasks == ["com.frizzlem.sideinstaller.TEAM123456.install.*"])
+        #expect(tasks == ["com.wsq4kar.pocketstore.TEAM123456.install.*"])
     }
 
     @Test("A downloaded SideInstaller is unpacked under another bundle ID")
@@ -342,16 +344,16 @@ struct SigningIdentityTests {
         let ipa = fm.temporaryDirectory.appendingPathComponent("SideInstallerTest-\(UUID().uuidString).ipa")
         defer { try? fm.removeItem(at: ipa) }
         try storedZip([
-            ("Payload/SideInstaller.app/Info.plist", try plist("com.frizzlem.sideinstaller")),
-            ("Payload/SideInstaller.app/PlugIns/Live.appex/Info.plist", try plist("com.frizzlem.sideinstaller.LiveActivity")),
+            ("Payload/SideInstaller.app/Info.plist", try plist("com.wsq4kar.pocketstore")),
+            ("Payload/SideInstaller.app/PlugIns/Live.appex/Info.plist", try plist("com.wsq4kar.pocketstore.LiveActivity")),
         ]).write(to: ipa)
-        #expect(IPALibrary.appInfo(at: ipa)?.bundleID == "com.frizzlem.sideinstaller")
-        let app = try SelfResign.unpack(ipa, renamingTo: "com.frizzlem.sideinstaller.TEAM123456")
+        #expect(IPALibrary.appInfo(at: ipa)?.bundleID == "com.wsq4kar.pocketstore")
+        let app = try SelfResign.unpack(ipa, renamingTo: "com.wsq4kar.pocketstore.TEAM123456")
         defer { Engine.discardUnpackedApp(at: app.path) }
         #expect(app.lastPathComponent == "SideInstaller.app")
-        #expect(SelfResign.bundleID(ofAppAt: app) == "com.frizzlem.sideinstaller.TEAM123456")
+        #expect(SelfResign.bundleID(ofAppAt: app) == "com.wsq4kar.pocketstore.TEAM123456")
         #expect(SelfResign.bundleID(ofAppAt: app.appendingPathComponent("PlugIns/Live.appex"))
-                == "com.frizzlem.sideinstaller.TEAM123456.LiveActivity")
+                == "com.wsq4kar.pocketstore.TEAM123456.LiveActivity")
     }
 
     @Test("The copy to re-sign carries the new bundle IDs")

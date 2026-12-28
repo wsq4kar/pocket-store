@@ -20,8 +20,10 @@ enum DeepLink: Hashable {
     /// sign with in place of the Apple ID (`SigningIdentityStore`).
     case signingIdentity(LinkedSigningIdentity)
 
-    /// The scheme registered in Info.plist.
-    static let scheme = "sideinstaller"
+    /// The scheme registered in Info.plist: the fork's own, so its links and
+    /// SideStore's replies never open an upstream SideInstaller installed
+    /// beside it. The `sideinstaller://` in the comments here stands for it.
+    static let scheme = "pocketstore"
 
     /// What a `sideinstaller://` URL asks for.
     enum Parsed {

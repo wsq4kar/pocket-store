@@ -656,6 +656,16 @@ enum SelfResign {
         return base.hasSuffix("." + newTeam) ? base : base + "." + newTeam
     }
 
+    /// The bundle ID `current` had before `team` signed it. Signing with the
+    /// Apple ID adds the team's ID at the end, so this is the one to sign it
+    /// under for it to come out as `current` again. Nil when `current` doesn't
+    /// end in the team's ID: signed again, it would be a second app.
+    static func unsignedBundleID(of current: String, team: String) -> String? {
+        guard !team.isEmpty, current.hasSuffix("." + team) else { return nil }
+        let base = String(current.dropLast(team.count + 1))
+        return base.isEmpty ? nil : base
+    }
+
     /// `id` moved from under `from` to under `to`: the app's own, or one of
     /// its extensions' (`from.Something`). Anything else stays.
     static func renamed(_ id: String, from: String, to: String) -> String {
@@ -721,10 +731,16 @@ enum SelfResign {
         return app
     }
 
-    /// True for a build of SideInstaller: its bundle ID as published, or with
-    /// a team ID an earlier signing added.
+    /// This app's bundle ID as project.yml and scripts/build-ipa.sh build it.
+    /// Not upstream SideInstaller's (`SideBySideManager.sideInstallerBundleID`):
+    /// a build with that one is another app, and signing it over this copy
+    /// would replace the fork with upstream.
+    static let publishedBundleID = "com.wsq4kar.pocketstore"
+
+    /// True for a build of this app: its bundle ID as published, or with a
+    /// team ID an earlier signing added.
     static func isSideInstaller(bundleID: String) -> Bool {
-        let published = SideBySideManager.sideInstallerBundleID
+        let published = publishedBundleID
         return bundleID == published || bundleID.hasPrefix(published + ".")
     }
 

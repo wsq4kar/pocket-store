@@ -1,14 +1,14 @@
 import SwiftUI
 
-/// Tab container (Install, My apps, Tools, About). Each page draws its own
+/// Tab container (Apps, Sources, Settings). Each page draws its own
 /// `AppBackground`, since `TabView` would hide a shared one. Also hosts the
 /// sign-in sheet (2FA, and which team signs) and the pages' popups, so they
 /// show over any tab.
 struct RootView: View {
     /// The tabs. The selection is tracked so a tab switch can tick, and a
-    /// link can bring the Install tab forward.
+    /// link can bring the Apps tab forward.
     private enum Page: Hashable {
-        case install, myApps, tools, about
+        case apps, sources, settings
     }
 
     /// What the sign-in sheet shows: a 2FA prompt, or which team signs.
@@ -85,36 +85,33 @@ struct RootView: View {
     /// What the sign-in sheet showed last, so it keeps its content while it
     /// slides away after the sign-in clears it.
     @State private var shownSignInSheet: SignInSheet?
-    @State private var page: Page = .install
+    @State private var page: Page = .apps
 
     var body: some View {
         // `.tabItem`/`.tag` rather than iOS 18's `Tab`, to keep iOS 17.
         TabView(selection: tabSelection) {
-            ContentView()
-                .tabItem { Label(L("Install"), systemImage: "square.and.arrow.down") }
-                .tag(Page.install)
-            MyAppsView(manager: appsManager)
-                .tabItem { Label(L("My apps"), systemImage: "square.grid.2x2") }
-                .tag(Page.myApps)
-            ToolsView(pairingManager: pairingManager,
-                      certManager: certManager,
-                      locationManager: locationManager,
-                      entitlementsManager: entitlementsManager,
-                      portalManager: portalManager,
-                      appsManager: appsManager,
-                      sideBySideManager: sideBySideManager,
-                      sourcesManager: sourcesManager,
-                      jitManager: jitManager)
-                .tabItem { Label(L("Tools"), systemImage: "wrench.and.screwdriver") }
-                .tag(Page.tools)
-            AboutView()
-                .tabItem { Label(L("About"), systemImage: "info.circle") }
-                .tag(Page.about)
+            HomeView(manager: appsManager, sources: sourcesManager,
+                     openSources: { page = .sources })
+                .tabItem { Label(L("Apps"), systemImage: "square.grid.2x2") }
+                .tag(Page.apps)
+            NavigationStack {
+                SourcesView(manager: sourcesManager, appsManager: appsManager)
+            }
+            .tabItem { Label(L("Sources"), systemImage: "square.stack.3d.up") }
+            .tag(Page.sources)
+            SettingsView(page: .main, tools: tools)
+                .tabItem { Label(L("Settings"), systemImage: "gearshape") }
+                .tag(Page.settings)
         }
-        // A link's install or pairing file ends up on the Install tab, so its
-        // popup comes up over that.
+        // A link's install shows on the Apps tab, so its popup comes up over
+        // that.
         .onChange(of: engine.pendingLink) { _, link in
-            if link != nil { page = .install }
+            if link != nil { page = .apps }
+        }
+        // A custom IPA's choices before it's signed, wherever it came from: a
+        // link, a file opened here, or the manual Install page.
+        .sheet(item: Bindable(engine).customizeRequest) { request in
+            CustomizeView(request: request)
         }
         // A certificate a link brought is checked and imported by the same
         // manager as the Certificates page.
@@ -133,7 +130,7 @@ struct RootView: View {
             playSound(forShown: new.popups.filter { !old.popups.contains($0) },
                       installed: new.installed && !old.installed)
         }
-        // The Install tab's revoke-and-retry runs through this same manager
+        // The install's revoke-and-retry runs through this same manager
         // (declared below the popups, which use it too).
         .environmentObject(certManager)
         // The certificate siboot handed over, once there's an Apple ID to
@@ -157,9 +154,8 @@ struct RootView: View {
             // A new Apple ID may be the one the handed-over certificate is for.
             certManager.importHandedOverCertificate()
         }
-        // The sources are checked for updates once when SideInstaller opens,
-        // as SideInstallerApp checks SideInstaller itself, so the Sources tile
-        // can show how many there are.
+        // The sources are checked for updates once when the app opens, so the
+        // Apps tab can mark the apps that have one.
         .task { await sourcesManager.checkAtLaunch(apps: appsManager) }
         .tint(Theme.accent)
         .preferredColorScheme(.dark)
@@ -193,6 +189,14 @@ struct RootView: View {
                 }
             }
         }
+    }
+
+    /// What the pages behind Settings › Advanced work with, owned here so they
+    /// keep their state and their popups show over any tab.
+    private var tools: AdvancedTools {
+        AdvancedTools(pairing: pairingManager, certificates: certManager, location: locationManager,
+                      entitlements: entitlementsManager, portal: portalManager, apps: appsManager,
+                      sideBySide: sideBySideManager, jit: jitManager)
     }
 
     /// The sign-in sheet's content now. The team question comes once the code
@@ -302,7 +306,7 @@ struct RootView: View {
         switch item {
         case .install(let popup):    engine.blocks(popup)
         case .pairing(let popup):    pairingManager.blocks(popup)
-        // The Tools pages only report; nothing waits on their popups.
+        // The advanced pages only report; nothing waits on their popups.
         case .certificates, .entitlements, .location, .apps, .jit, .portal: false
         }
     }
@@ -595,197 +599,8 @@ struct TwoFactorSheet: View {
 
 // MARK: - Tools
 
-/// A Tools page's popup, reporting how its last action went.
+/// An advanced page's popup, reporting how its last action went.
 enum ToolPopup: Hashable {
     case error(String)
     case success(String)
-}
-
-/// The Tools tab: a menu of utility pages. Owns the `NavigationStack` they're
-/// pushed onto, so those pages don't declare their own.
-struct ToolsView: View {
-    /// Observed so labels redraw when the language changes.
-    @EnvironmentObject private var loc: Localizer
-    /// Passed in (owned by `RootView`) so pages keep their state across tabs.
-    @ObservedObject var pairingManager: PairingManager
-    @ObservedObject var certManager: CertManager
-    @ObservedObject var locationManager: LocationManager
-    @ObservedObject var entitlementsManager: EntitlementsManager
-    @ObservedObject var portalManager: DeveloperPortalManager
-    @ObservedObject var appsManager: SideloadedAppsManager
-    @ObservedObject var sideBySideManager: SideBySideManager
-    @ObservedObject var sourcesManager: SourcesManager
-    @ObservedObject var jitManager: JITManager
-
-    @State private var showSettings = false
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    header.cascadeItem(0)
-                    LazyVGrid(columns: Self.columns, spacing: 12) {
-                        NavigationLink {
-                            SideBySideView(manager: sideBySideManager)
-                        } label: {
-                            ToolTile(image: "SideBySideLogo", title: L("Side by Side"))
-                        }
-                        .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(1)
-                        // The Pairing page generates a pairing file on-device, which
-                        // needs iOS 27+. Older iOS imports it on the Install screen.
-                        if Engine.deviceCanSelfPair {
-                            NavigationLink {
-                                PairingView(manager: pairingManager)
-                            } label: {
-                                ToolTile(image: "PairingLogo", title: L("Pairing"))
-                            }
-                            .buttonStyle(.plain, sound: .tick)
-                            .cascadeItem(2)
-                        }
-                        NavigationLink {
-                            JITView(manager: jitManager)
-                        } label: {
-                            ToolTile(image: "JITLogo", title: L("JIT"))
-                        }
-                        .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(rowIndex(2))
-                        NavigationLink {
-                            CertsView(manager: certManager)
-                        } label: {
-                            ToolTile(image: "CertsLogo", title: L("Certificates"))
-                        }
-                        .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(rowIndex(3))
-                        NavigationLink {
-                            EntitlementsView(manager: entitlementsManager)
-                        } label: {
-                            ToolTile(image: "EntitlementsLogo", title: L("Entitlements"))
-                        }
-                        .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(rowIndex(4))
-                        NavigationLink {
-                            LocationView(manager: locationManager)
-                        } label: {
-                            ToolTile(image: "LocationLogo", title: L("Location spoofing"))
-                        }
-                        .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(rowIndex(5))
-                        NavigationLink {
-                            AppsView(manager: appsManager)
-                        } label: {
-                            ToolTile(image: "AppsLogo", title: L("Sideloaded apps"))
-                        }
-                        .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(rowIndex(6))
-                        NavigationLink {
-                            SourcesView(manager: sourcesManager, appsManager: appsManager)
-                        } label: {
-                            ToolTile(image: "SourcesLogo", title: L("Sources"),
-                                     count: sourcesManager.updateCount(installed: appsManager.entries))
-                        }
-                        .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(rowIndex(7))
-                        NavigationLink {
-                            DeveloperPortalView(manager: portalManager, certManager: certManager,
-                                                entitlementsManager: entitlementsManager)
-                        } label: {
-                            ToolTile(icon: "person.text.rectangle", title: L("Developer portal"))
-                        }
-                        .buttonStyle(.plain, sound: .tick)
-                        .cascadeItem(rowIndex(8))
-                    }
-                }
-                // No bottom padding: the tab bar's inset already clears the last
-                // row of tiles, and the extra 20pt would make a page that fits scroll.
-                .padding([.horizontal, .top], 20)
-                .pageColumn()
-            }
-            // Still unless the tiles don't all fit on the screen.
-            .scrollBounceBehavior(.basedOnSize)
-            .background(AppBackground())
-            .toolbar { settingsToolbarItem(isPresented: $showSettings) }
-            .sheet(isPresented: $showSettings) { SettingsView() }
-        }
-    }
-
-    /// Two square tiles to a row.
-    private static let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 2)
-
-    /// Cascade index for rows below Pairing, shifted by one when that row is shown.
-    private func rowIndex(_ position: Int) -> Int {
-        Engine.deviceCanSelfPair ? position + 1 : position
-    }
-
-    /// Just the title: the tiles below carry the iconography on this page.
-    private var header: some View {
-        Text(L("Tools"))
-            .font(.largeTitle.weight(.medium))
-            .frame(maxWidth: .infinity)
-            .padding(.top, 8)
-    }
-}
-
-/// One Tools menu tile: a square with the logo above the name. Pages without
-/// logo art pass an SF Symbol, drawn on a plain tile at the same size.
-private struct ToolTile: View {
-    var image: String? = nil
-    var icon: String? = nil
-    var title: String
-    /// Shows a Beta badge in the top corner.
-    var beta: Bool = false
-    /// A count in the top corner, such as the updates Sources found. 0 hides it.
-    var count: Int = 0
-
-    var body: some View {
-        let logo = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let tile = RoundedRectangle(cornerRadius: Theme.cardRadius, style: .continuous)
-        return VStack(spacing: 12) {
-            glyph
-                .frame(width: 64, height: 64)
-                .clipShape(logo)
-                // The art's black tile would melt into the card without it.
-                .overlay(logo.strokeBorder(Theme.hairline, lineWidth: 1))
-            Text(title)
-                .font(.body.weight(.medium))
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .aspectRatio(1, contentMode: .fit)
-        .overlay(alignment: .topTrailing) {
-            if beta {
-                BetaBadge()
-                    .padding(12)
-            }
-            if count > 0 {
-                Text("\(count)")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(minWidth: 24, minHeight: 24)
-                    .padding(.horizontal, count > 9 ? 4 : 0)
-                    .background(Capsule().fill(Theme.warning))
-                    .padding(12)
-                    .accessibilityLabel(count == 1 ? L("%d update", count) : L("%d updates", count))
-            }
-        }
-        .cardSurface(in: tile)
-        .contentShape(tile)
-    }
-
-    @ViewBuilder
-    private var glyph: some View {
-        if let image {
-            LogoArt(image)
-        } else {
-            ZStack {
-                Rectangle().fill(Theme.raised)
-                Image(systemName: icon ?? "questionmark")
-                    .font(.system(size: 28))
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
 }

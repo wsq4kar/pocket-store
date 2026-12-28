@@ -15,22 +15,22 @@ struct InstallLinkTests {
 
     @Test("A percent-encoded address comes out as it went in")
     func encoded() throws {
-        #expect(try ipa("sideinstaller://install?url=https%3A%2F%2Fexample.com%2FApp.ipa%3Ftoken%3Da%26sig%3Db%252Bc&name=App")
+        #expect(try ipa("pocketstore://install?url=https%3A%2F%2Fexample.com%2FApp.ipa%3Ftoken%3Da%26sig%3Db%252Bc&name=App")
                 == "https://example.com/App.ipa?token=a&sig=b%2Bc")
     }
 
     @Test("One left unencoded keeps its whole query, as it's written")
     func unencoded() throws {
         let address = "https://example.com/App.ipa?token=a&sig=b%2Bc&expires=1"
-        #expect(try ipa("sideinstaller://install?url=" + address) == address)
-        #expect(try ipa("sideinstaller://install?name=App&URL=" + address) == address)
+        #expect(try ipa("pocketstore://install?url=" + address) == address)
+        #expect(try ipa("pocketstore://install?name=App&URL=" + address) == address)
     }
 
     @Test("Without a query of its own it ends where the link's next item begins")
     func plain() throws {
-        #expect(try ipa("sideinstaller://install?url=https://example.com/App.ipa&name=Foo")
+        #expect(try ipa("pocketstore://install?url=https://example.com/App.ipa&name=Foo")
                 == "https://example.com/App.ipa")
-        #expect(try ipa("sideinstaller://install?url=example.com/App.ipa") == "https://example.com/App.ipa")
+        #expect(try ipa("pocketstore://install?url=example.com/App.ipa") == "https://example.com/App.ipa")
     }
 
     @Test("A link the app writes for a source's download gives the same address back",
@@ -47,8 +47,8 @@ struct InstallLinkTests {
 
     @Test("No address, or not a web one, is turned away")
     func refused() throws {
-        #expect(try ipa("sideinstaller://install") == nil)
-        #expect(try ipa("sideinstaller://install?url=") == nil)
-        #expect(try ipa("sideinstaller://install?url=ftp://example.com/App.ipa?x=1") == nil)
+        #expect(try ipa("pocketstore://install") == nil)
+        #expect(try ipa("pocketstore://install?url=") == nil)
+        #expect(try ipa("pocketstore://install?url=ftp://example.com/App.ipa?x=1") == nil)
     }
 }

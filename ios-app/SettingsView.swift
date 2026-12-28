@@ -1,9 +1,41 @@
 import SwiftUI
 import UIKit
 
-/// The settings sheet: occasional configuration and the activity log, kept out
-/// of the main flow.
+/// The managers of the pages behind Settings › Advanced, which `RootView` owns.
+@MainActor
+struct AdvancedTools {
+    let pairing: PairingManager
+    let certificates: CertManager
+    let location: LocationManager
+    let entitlements: EntitlementsManager
+    let portal: DeveloperPortalManager
+    let apps: SideloadedAppsManager
+    let sideBySide: SideBySideManager
+    let jit: JITManager
+}
+
+/// Settings: the tab with what's needed now and then, the Advanced page behind
+/// it with everything else, and the sheet the advanced pages open with their
+/// gear, which has both in one.
 struct SettingsView: View {
+    enum Page {
+        /// The whole of it, as a sheet.
+        case sheet
+        /// The Settings tab.
+        case main
+        /// Settings › Advanced, on the tab's `NavigationStack`.
+        case advanced
+    }
+
+    private let page: Page
+    /// The pages Advanced leads to; nil in the sheet, which is opened from one.
+    private let tools: AdvancedTools?
+
+    init(page: Page = .sheet, tools: AdvancedTools? = nil) {
+        self.page = page
+        self.tools = tools
+    }
+
     @Environment(Engine.self) private var engine
     /// Observed for the language picker, and to redraw on language change.
     @EnvironmentObject private var loc: Localizer
@@ -43,6 +75,9 @@ struct SettingsView: View {
     @State private var showReport = false
     /// Buttons, switches and messages make sounds; see `SoundEffects`.
     @AppStorage(SoundEffects.enabledKey) private var soundEffects = true
+    @AppStorage(RenewalReminder.enabledKey) private var remindsToRenew = true
+    /// True once iOS has been told not to show this app's notifications.
+    @State private var notificationsRefused = false
 
     private struct DeveloperModeNote {
         let text: String
@@ -50,49 +85,75 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                accountSection
-                SigningSection()
-                languageSection
-                ColorSections()
-                soundsSection
-                connectionSection
-                developerModeSection
-                downloadsSection
-                anisetteSection
-                advancedSection
-                logSection
+        switch page {
+        case .sheet:
+            NavigationStack {
+                form(title: L("Settings"))
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(L("Done")) { dismiss() }
+                        }
+                    }
             }
-            .sheet(item: $editorTarget) { AccountEditor(target: $0) }
-            .sheet(isPresented: $showReport) { ReportProblemView() }
-            // Attached to the Form, apart from the download alert below, so the
-            // two alerts don't conflict.
-            .alert(L("Remove this Apple ID?"),
-                   isPresented: Binding(get: { pendingRemove != nil },
-                                        set: { if !$0 { pendingRemove = nil } })) {
-                Button(L("Remove"), role: .destructive) {
-                    if let account = pendingRemove, !engine.savedAccountInUse { accounts.remove(account) }
-                    pendingRemove = nil
-                }
-                Button(L("Cancel"), role: .cancel) { pendingRemove = nil }
-            } message: {
-                if let account = pendingRemove {
-                    Text(L("“%@” and its saved password will be deleted from this iPhone. Nothing changes on your Apple account.",
-                           account.appleID))
-                }
+        case .main:
+            NavigationStack { form(title: L("Settings")) }
+        case .advanced:
+            form(title: L("Advanced"))
+        }
+    }
+
+    @ViewBuilder
+    private var mainSections: some View {
+        accountSection
+        if page == .main { renewalSection }
+        connectionSection
+        languageSection
+    }
+
+    @ViewBuilder
+    private var advancedSections: some View {
+        if let tools { toolsSection(tools) }
+        SigningSection()
+        advancedSection
+        ColorSections()
+        soundsSection
+        developerModeSection
+        downloadsSection
+        anisetteSection
+        logSection
+    }
+
+    private func form(title: String) -> some View {
+        Form {
+            if page != .advanced { mainSections }
+            if page != .main { advancedSections }
+            if page == .main, let tools { moreSection(tools) }
+        }
+        .sheet(item: $editorTarget) { AccountEditor(target: $0) }
+        .sheet(isPresented: $showReport) { ReportProblemView() }
+        .alert(L("Remove this Apple ID?"),
+               isPresented: Binding(get: { pendingRemove != nil },
+                                    set: { if !$0 { pendingRemove = nil } })) {
+            Button(L("Remove"), role: .destructive) {
+                if let account = pendingRemove, !engine.savedAccountInUse { accounts.remove(account) }
+                pendingRemove = nil
             }
-            .navigationTitle(L("Settings"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(L("Done")) { dismiss() }
-                }
+            Button(L("Cancel"), role: .cancel) { pendingRemove = nil }
+        } message: {
+            if let account = pendingRemove {
+                Text(L("“%@” and its saved password will be deleted from this iPhone. Nothing changes on your Apple account.",
+                       account.appleID))
             }
         }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(page == .main ? .large : .inline)
         .onAppear {
             anisetteIsCustom = !engine.anisetteServers.contains { $0.address == engine.anisetteURL }
             downloadsManager.refresh()
+        }
+        .task {
+            guard page == .main else { return }
+            notificationsRefused = await RenewalReminder.isRefused()
         }
         .alert(L("Delete this download?"),
                isPresented: Binding(get: { pendingDelete != nil },
@@ -235,6 +296,104 @@ struct SettingsView: View {
         .contentShape(Rectangle())
     }
 
+    // MARK: Renewal
+
+    /// The reminder before the apps run out, and the way to have them renewed
+    /// with no one tapping anything.
+    private var renewalSection: some View {
+        Section {
+            Toggle(L("Remind me 2 days before"), isOn: $remindsToRenew)
+                .onChange(of: remindsToRenew) { _, _ in
+                    Task {
+                        await RenewalReminder.start()
+                        notificationsRefused = await RenewalReminder.isRefused()
+                    }
+                }
+            Button {
+                engine.showGuide(Guides.refreshDaily(needsLoopback: !engine.pairingOpensDirectly))
+            } label: {
+                Label(L("Renew automatically"), systemImage: "clock.arrow.circlepath")
+            }
+            .disabled(engine.isRunning)
+        } header: {
+            Text(L("Renewal"))
+        } footer: {
+            Text(remindsToRenew && notificationsRefused
+                 ? L("Notifications are off for Pocket Store. Turn them on in the Settings app, under Notifications.")
+                 : L("iOS lets apps renew by themselves only through the Shortcuts app: set it up once, and they renew every day."))
+        }
+    }
+
+    // MARK: More
+
+    /// The tab's last rows: everything advanced, a problem's report, and About.
+    private func moreSection(_ tools: AdvancedTools) -> some View {
+        Section {
+            NavigationLink {
+                SettingsView(page: .advanced, tools: tools)
+            } label: {
+                Label(L("Advanced"), systemImage: "wrench.and.screwdriver")
+            }
+            Button { showReport = true } label: {
+                Label(L("Report a problem"), systemImage: "exclamationmark.bubble")
+            }
+            NavigationLink {
+                AboutView()
+            } label: {
+                Label(L("About"), systemImage: "info.circle")
+            }
+        }
+    }
+
+    /// The pages most people never need.
+    private func toolsSection(_ tools: AdvancedTools) -> some View {
+        Section {
+            NavigationLink {
+                ContentView()
+            } label: {
+                Label(L("Manual install"), systemImage: "square.and.arrow.down")
+            }
+            NavigationLink {
+                AppsView(manager: tools.apps)
+            } label: {
+                Label(L("Sideloaded apps"), systemImage: "square.grid.2x2")
+            }
+            NavigationLink {
+                CertsView(manager: tools.certificates)
+            } label: {
+                Label(L("Certificates"), systemImage: "checkmark.seal")
+            }
+            NavigationLink {
+                JITView(manager: tools.jit)
+            } label: {
+                Label(L("JIT"), systemImage: "bolt")
+            }
+            NavigationLink {
+                EntitlementsView(manager: tools.entitlements)
+            } label: {
+                Label(L("Entitlements"), systemImage: "key")
+            }
+            NavigationLink {
+                LocationView(manager: tools.location)
+            } label: {
+                Label(L("Location spoofing"), systemImage: "location")
+            }
+            NavigationLink {
+                SideBySideView(manager: tools.sideBySide)
+            } label: {
+                Label(L("Side by Side"), systemImage: "iphone.gen3.radiowaves.left.and.right")
+            }
+            NavigationLink {
+                DeveloperPortalView(manager: tools.portal, certManager: tools.certificates,
+                                    entitlementsManager: tools.entitlements)
+            } label: {
+                Label(L("Developer portal"), systemImage: "person.text.rectangle")
+            }
+        } header: {
+            Text(L("Tools"))
+        }
+    }
+
     // MARK: Language
 
     /// App-wide language, applied immediately since every screen observes it.
@@ -268,6 +427,14 @@ struct SettingsView: View {
     private var connectionSection: some View {
         Section {
             LabeledContent(L("This iPhone"), value: ConnectionHelp.status(engine.reach, opensDirectly: engine.pairingOpensDirectly))
+            // Generating a pairing file on the iPhone itself needs iOS 27.
+            if let tools, Engine.deviceCanSelfPair {
+                NavigationLink {
+                    PairingView(manager: tools.pairing)
+                } label: {
+                    Label(L("Pairing"), systemImage: "lock.iphone")
+                }
+            }
             NavigationLink {
                 BackupConnectionView()
             } label: {
@@ -505,7 +672,7 @@ struct SettingsView: View {
                 }
             }
         } header: {
-            Text(L("Advanced"))
+            Text(L("Renewal"))
         } footer: {
             Text(L("A refresh installs only a new provisioning profile, which saves space and time. When the new profile can't replace the old one, the app is signed and installed again as usual."))
         }

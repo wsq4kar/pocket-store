@@ -1,5 +1,33 @@
 import Foundation
 
+/// What this fork of SideInstaller is called.
+enum AppBrand {
+    static let name = "Pocket Store"
+    /// The app it's a fork of, passed into copy as a value so `branded` leaves
+    /// it alone.
+    static let upstream = "SideInstaller"
+
+    /// The credit under the name.
+    static var credit: String { L("A private fork of %@ by FrizzleM & Cyberfilo", upstream) }
+
+    /// Copy that means upstream's app, which Side by Side can put on another
+    /// iPhone, and not this one.
+    private static let aboutUpstream: Set<String> = [
+        "Couldn't download the latest SideInstaller release: %@",
+        "No SideInstaller IPA downloaded.",
+        "Open SideInstaller. Its pairing file is already in place.",
+        "Open SideInstaller and import a pairing file made on a computer.",
+    ]
+
+    /// `text`, a piece of upstream's copy, with the app called by the fork's
+    /// name: the keys and the tables stay as upstream has them, so its changes
+    /// still apply. Values filled in later aren't touched.
+    static func branded(_ text: String, key: String) -> String {
+        guard text.contains("SideInstaller"), !aboutUpstream.contains(key) else { return text }
+        return text.replacingOccurrences(of: "SideInstaller", with: name)
+    }
+}
+
 /// The language the interface is drawn in; `auto` follows the iPhone's.
 enum AppLanguage: String, CaseIterable, Identifiable {
     case auto
@@ -13,6 +41,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     case korean
     case portuguese
     case turkish
+    case russian
 
     var id: String { rawValue }
 
@@ -30,6 +59,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         case .korean:     return "한국어"
         case .portuguese: return "Português"
         case .turkish:    return "Türkçe"
+        case .russian:    return "Русский"
         }
     }
 
@@ -50,6 +80,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         // All Portuguese variants use the Brazilian Portuguese translation.
         case "pt": return .portuguese
         case "tr": return .turkish
+        case "ru": return .russian
         default:   return .english
         }
     }
@@ -66,6 +97,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         case .korean:         return koreanStrings
         case .portuguese:     return portugueseStrings
         case .turkish:        return turkishStrings
+        case .russian:        return russianStrings
         case .auto, .english: return nil
         }
     }
@@ -100,7 +132,9 @@ final class Localizer: ObservableObject {
 
     private init() {
         let stored = UserDefaults.standard.string(forKey: Self.defaultsKey)
-            .flatMap(AppLanguage.init(rawValue:)) ?? .auto
+            .flatMap(AppLanguage.init(rawValue:)) ?? .russian
+        // The fork is made for one Russian-speaking user, so it starts in
+        // Russian whatever language iOS is in; Settings offers the others.
         language = stored                       // didSet doesn't run in init, so set `effective` below
         Localizer.effective = stored.resolved
     }
@@ -121,6 +155,7 @@ extension Localizer {
         case .korean:     return Locale(identifier: "ko_KR")
         case .portuguese: return Locale(identifier: "pt_BR")
         case .turkish:    return Locale(identifier: "tr_TR")
+        case .russian:    return Locale(identifier: "ru_RU")
         }
     }
 
@@ -140,6 +175,7 @@ extension Localizer {
         case .korean:         language = "ko"
         case .portuguese:     language = "pt"
         case .turkish:        language = "tr"
+        case .russian:        language = "ru"
         case .auto, .english: return .autoupdatingCurrent
         }
         guard let region = Locale.autoupdatingCurrent.region?.identifier else {
@@ -156,9 +192,9 @@ extension Localizer {
 /// an app its seven days back ("Rinnova"), `L("Refresh")` reads a list again
 /// ("Aggiorna").
 func L(_ key: String) -> String {
-    if let translation = Localizer.effectiveLanguage.table?[key] { return translation }
-    guard let bar = key.firstIndex(of: "|") else { return key }
-    return String(key[key.index(after: bar)...])
+    if let translation = Localizer.effectiveLanguage.table?[key] { return AppBrand.branded(translation, key: key) }
+    guard let bar = key.firstIndex(of: "|") else { return AppBrand.branded(key, key: key) }
+    return AppBrand.branded(String(key[key.index(after: bar)...]), key: key)
 }
 
 /// `L` for copy with values in it, as a `String(format:)` pattern.

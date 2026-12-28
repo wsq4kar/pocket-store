@@ -1,3 +1,26 @@
+# Pocket Store
+
+A private, modified copy of [SideInstaller](https://github.com/FrizzleM/SideInstaller) by FrizzleM &
+Cyberfilo, for one person's own iPhone. It isn't their app and they don't support it: report its
+problems in this repository, not upstream. [LICENSE.md](LICENSE.md) applies: non-commercial use, with
+the credit and the link above kept.
+
+Changed from upstream 2.7.3:
+
+- An Apps screen with the icons of what is installed and of what the added sources offer. A tap
+  installs the newest version the iPhone's iOS takes.
+- One "Renew all" button with the days left, this app's own copy included, and a notification two
+  days before the first app runs out.
+- Three tabs: Apps, Sources and Settings. Everything else is under Settings > Advanced.
+- A Russian translation, on by default.
+- Its own name, bundle ID (`com.wsq4kar.pocketstore`) and link scheme (`pocketstore://`).
+- No upstream update banner and no built-in source.
+
+Upstream's README follows, unchanged. Its download links, its `sideinstaller://` links and its Install,
+My apps and Tools tabs are the original app's.
+
+---
+
 <div align="center">
 
 <img src="app-icon.png" alt="SideInstaller" width="120" />

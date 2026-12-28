@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// The Pairing page: generate or import the pairing file, export it, and write
 /// it into a supported app installed on this iPhone over the device link.
-/// Pushed from Tools, whose `NavigationStack` this relies on.
+/// Pushed from Settings, whose `NavigationStack` this relies on.
 struct PairingView: View {
     @Environment(Engine.self) private var engine
     /// Observed so labels redraw when the language changes.
@@ -86,7 +86,7 @@ struct PairingView: View {
             VStack(alignment: .leading, spacing: 16) {
                 sectionTitle(L("Pairing file"), systemImage: "lock.doc")
 
-                // This page is only reachable on iOS 27+; the Tools row is hidden
+                // This page is only reachable on iOS 27+; the Settings row is hidden
                 // on older iOS.
                 Button { manager.generate() } label: {
                     HStack(spacing: 8) {

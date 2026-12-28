@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// Lists and revokes the Apple ID's development certificates (e.g. to fix error
 /// 7460), exports the one SideInstaller signs with, or signs with SideStore's
-/// or one imported from a .p12 file instead. Pushed from Tools (relies on its
+/// or one imported from a .p12 file instead. Pushed from Settings (relies on its
 /// `NavigationStack`).
 struct CertsView: View {
     /// Observed so labels redraw when the language changes.

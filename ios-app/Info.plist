@@ -8,8 +8,13 @@
 	</array>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>ru</string>
+	</array>
 	<key>CFBundleDisplayName</key>
-	<string>SideInstaller</string>
+	<string>Pocket Store</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -21,7 +26,7 @@
 			<string>Owner</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>com.frizzlem.sideinstaller.ipa</string>
+				<string>com.wsq4kar.pocketstore.ipa</string>
 				<string>com.apple.itunes.ipa</string>
 			</array>
 		</dict>
@@ -34,7 +39,7 @@
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>com.frizzlem.sideinstaller.mobiledevicepairing</string>
+				<string>com.wsq4kar.pocketstore.mobiledevicepairing</string>
 			</array>
 		</dict>
 	</array>
@@ -52,10 +57,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.frizzlem.sideinstaller</string>
+			<string>com.wsq4kar.pocketstore</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>sideinstaller</string>
+				<string>pocketstore</string>
 			</array>
 		</dict>
 	</array>
@@ -78,11 +83,11 @@
 		<string>_remotepairing._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>SideInstaller advertises an on-device pairing service so this iPhone can pair with it, and connects to the local lockdown daemon to install apps.</string>
+	<string>Pocket Store связывает этот iPhone с самим собой по локальной сети и через неё же устанавливает приложения.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>SideInstaller can use location to keep running while you approve pairing in Settings.</string>
+	<string>Геопозиция нужна, только чтобы Pocket Store не закрывался, пока вы подтверждаете сопряжение в Настройках.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>SideInstaller can use location to keep running while you approve pairing in Settings.</string>
+	<string>Геопозиция нужна, только чтобы Pocket Store не закрывался, пока вы подтверждаете сопряжение в Настройках.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIBackgroundModes</key>
@@ -124,7 +129,7 @@
 				<string>IPA</string>
 			</dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.frizzlem.sideinstaller.ipa</string>
+			<string>com.wsq4kar.pocketstore.ipa</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
@@ -152,7 +157,7 @@
 				<string>PAIR</string>
 			</dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.frizzlem.sideinstaller.mobiledevicepairing</string>
+			<string>com.wsq4kar.pocketstore.mobiledevicepairing</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>

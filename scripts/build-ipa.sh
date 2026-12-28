@@ -18,8 +18,8 @@
 #   VERSION        CFBundleShortVersionString, e.g. 1.6.0 (default: project.yml's)
 #   BUILD_NUMBER   CFBundleVersion (default: project.yml's)
 #   BUNDLE_ID      bundle id of the app; the extension keeps its suffix, e.g.
-#                  .LiveActivity (default: com.frizzlem.sideinstaller, the
-#                  published one)
+#                  .LiveActivity (default: com.wsq4kar.pocketstore,
+#                  project.yml's; SelfResign.publishedBundleID has to match)
 #   OUTPUT         path of the IPA (default: build/SideInstaller.ipa)
 #   DERIVED_DATA   Xcode build folder (default: build/DerivedData)
 #   REBUILD_RUST   1 = rebuild SideInstallerFFI.xcframework even when one is
@@ -34,7 +34,7 @@ trap 'rc=$?; [ "$rc" = 0 ] || echo "error: build-ipa.sh stopped (exit $rc) at: $
 if [ "${RUNNER_DEBUG:-}" = 1 ]; then set -x; fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BUNDLE_ID="${BUNDLE_ID:-com.frizzlem.sideinstaller}"
+BUNDLE_ID="${BUNDLE_ID:-com.wsq4kar.pocketstore}"
 OUTPUT="${OUTPUT:-$ROOT/build/SideInstaller.ipa}"
 DERIVED_DATA="${DERIVED_DATA:-$ROOT/build/DerivedData}"
 REBUILD_RUST="${REBUILD_RUST:-0}"

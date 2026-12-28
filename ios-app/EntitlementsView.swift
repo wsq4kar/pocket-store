@@ -480,7 +480,7 @@ final class EntitlementsManager: ObservableObject {
 // MARK: - View
 
 /// The Entitlements page: sign in, list the Apple ID's App IDs, and ask Apple to
-/// enable capabilities on one. Pushed from Tools, whose `NavigationStack` this
+/// enable capabilities on one. Pushed from Settings, whose `NavigationStack` this
 /// relies on.
 struct EntitlementsView: View {
     @Environment(Engine.self) private var engine

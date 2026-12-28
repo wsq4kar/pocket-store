@@ -114,7 +114,7 @@ struct ImportPairingFileIntent: AppIntent {
     // What the pairing-file picker takes (`UTType.pairingFileTypes`), and
     // plain data, as type identifiers: UTTypes need iOS 18 here.
     @Parameter(title: "Pairing File",
-               supportedTypeIdentifiers: ["com.frizzlem.sideinstaller.mobiledevicepairing",
+               supportedTypeIdentifiers: ["com.wsq4kar.pocketstore.mobiledevicepairing",
                                           "com.apple.property-list", "public.xml", "public.data"])
     var file: IntentFile
 

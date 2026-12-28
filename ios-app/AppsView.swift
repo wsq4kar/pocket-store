@@ -461,13 +461,15 @@ final class SideloadedAppsManager: ObservableObject {
         load(quiet: true)
     }
 
-    /// Ask the device what it has. `quiet` logs failures instead of showing them.
-    func load(quiet: Bool = false) {
+    /// Ask the device what it has. `quiet` logs failures instead of showing
+    /// them. `next` runs once it has answered.
+    func load(quiet: Bool = false, then next: (() -> Void)? = nil) {
         guard !isWorking, !isRefreshing else { return }
         isWorking = true
         lastError = nil
         if !quiet { engine.log("=== Sideloaded apps: reading the device ===") }
         Task {
+            var answered = false
             do {
                 // Only what the user asked for offers Mobile Data Mode.
                 if quiet {
@@ -476,6 +478,7 @@ final class SideloadedAppsManager: ObservableObject {
                 } else {
                     try await MobileDataMode.shared.run(.apps) { try await performLoad() }
                 }
+                answered = true
             } catch is CancellationError {
                 // Mobile Data Mode's popup was closed: nothing to report.
             } catch {
@@ -488,6 +491,7 @@ final class SideloadedAppsManager: ObservableObject {
                 }
             }
             isWorking = false
+            if answered { next?() }
         }
     }
 
@@ -513,6 +517,8 @@ final class SideloadedAppsManager: ObservableObject {
         await rebuildRefreshable()
         hasLoaded = true
         lastRefreshed = Date()
+        RenewalStore.save(mine.map { RenewalRecord($0) })
+        RenewalReminder.update()
         engine.log("Sideloaded apps: \(apps.count) sideloaded, \(profiles.count) profile(s) decoded.")
     }
 
@@ -534,14 +540,24 @@ final class SideloadedAppsManager: ObservableObject {
         startRefresh(selected, showsFailure: true)
     }
 
-    // MARK: - My apps
+    // MARK: - The Apps screen
 
     /// The bundle IDs SideInstaller recorded installing, as of the last read.
     @Published private(set) var recorded: Set<String> = []
 
-    /// The listed apps SideInstaller installed, for the My apps tab.
+    /// The listed apps SideInstaller installed, for the Apps screen.
     var mine: [SideloadedAppStatus] {
-        MyApps.select(entries, recorded: recorded, refreshable: refreshCandidates)
+        var known = recorded
+        if let own = Self.ownBundleID { known.insert(own) }
+        return MyApps.select(entries, recorded: known, refreshable: refreshCandidates)
+    }
+
+    /// This app's own bundle ID on the device. Whatever put it here first left
+    /// no record in it, yet it can always be refreshed: a new profile does, or
+    /// a copy of its own bundle (`Engine.refreshInstalledApp`). Nil inside
+    /// LiveContainer, where the bundle isn't this app's.
+    nonisolated static var ownBundleID: String? {
+        Engine.runsInLiveContainer ? nil : Bundle.main.bundleIdentifier
     }
 
     /// The refresh jobs for `mine`.
@@ -555,17 +571,25 @@ final class SideloadedAppsManager: ObservableObject {
         refreshable.first { $0.bundleID == bundleID }
     }
 
-    /// My apps' Refresh all.
-    func refreshMine() {
-        refresh(mineRefreshable)
+    /// The Apps screen's Renew: the app with `bundleID`, or every app of
+    /// `mine`. The device is read first when it hasn't been yet.
+    func renew(bundleID: String? = nil) {
+        guard hasLoaded else {
+            return load { [weak self] in self?.renewLoaded(bundleID) }
+        }
+        renewLoaded(bundleID)
     }
 
-    /// My apps' Refresh on one app.
-    func refresh(bundleID: String) {
-        refresh(job(for: bundleID).map { [$0] } ?? [])
+    private func renewLoaded(_ bundleID: String?) {
+        let selected = bundleID.map { id in refreshable.filter { $0.bundleID == id } } ?? mineRefreshable
+        guard !selected.isEmpty else {
+            lastError = ErrorHelp.explained(L("There's nothing here Pocket Store can renew. Install the app again from a source or its .ipa."))
+            return
+        }
+        refresh(selected)
     }
 
-    /// The read when the My apps tab shows: the first time, as `autoLoad`,
+    /// The read when the Apps screen shows: the first time, as `autoLoad`,
     /// and again once SideInstaller has installed an app the last read
     /// didn't have, so the new app is listed.
     func autoLoadMine() {
@@ -714,6 +738,9 @@ final class SideloadedAppsManager: ObservableObject {
             run.cancel()
         }
         if let failure = outcome.failure { throw EngineError.message(failure) }
+        // The new days are read before iOS may suspend the app, so the
+        // reminder moves with them.
+        try? await waitUntilIdle()
         return outcome
     }
 
@@ -745,7 +772,8 @@ final class SideloadedAppsManager: ObservableObject {
         let installed = entries.map {
             InstalledRef(bundleID: $0.app.bundleID, name: $0.app.name,
                          teamID: $0.current?.teamIdentifier, facts: $0.app.facts,
-                         isRecorded: recorded.contains($0.app.bundleID), build: builds[$0.app.bundleID])
+                         isRecorded: recorded.contains($0.app.bundleID) || $0.app.bundleID == Self.ownBundleID,
+                         build: builds[$0.app.bundleID])
         }
         let matched = await Task.detached(priority: .userInitiated) {
             SideloadedAppsManager.pair(installed, with: IPALibrary.installable())
@@ -829,7 +857,7 @@ extension SideloadedAppsManager {
 // MARK: - View
 
 /// Sideloaded apps page: apps installed with a provisioning profile, their App
-/// ID, and time until expiry. Pushed from Tools (relies on its `NavigationStack`).
+/// ID, and time until expiry. Pushed from Settings › Advanced (relies on its `NavigationStack`).
 struct AppsView: View {
     /// Observed so labels redraw when the language changes.
     @EnvironmentObject private var loc: Localizer

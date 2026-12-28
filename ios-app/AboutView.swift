@@ -2,44 +2,40 @@ import SwiftUI
 import UIKit
 import CoreImage.CIFilterBuiltins
 
-/// About tab: version, project links and credits. Owns its `NavigationStack`
-/// for the settings toolbar.
+/// About: the version, what this app is a changed copy of, and credits. Pushed
+/// from Settings, whose `NavigationStack` this relies on.
 struct AboutView: View {
     /// Observed so labels redraw when the language changes.
     @EnvironmentObject private var loc: Localizer
 
-    @State private var showSettings = false
     @State private var showCrypto = false
     @State private var showReport = false
     @State private var showReleaseNotes = false
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    header.cascadeItem(0)
-                    summary.cascadeItem(1)
-                    links.cascadeItem(2)
-                    thanks.cascadeItem(3)
-                    builtWith.cascadeItem(4)
-                }
-                .padding(20)
-                .pageColumn()
+        ScrollView {
+            VStack(spacing: 16) {
+                header.cascadeItem(0)
+                summary.cascadeItem(1)
+                links.cascadeItem(2)
+                thanks.cascadeItem(3)
+                builtWith.cascadeItem(4)
             }
-            .background(AppBackground())
-            .toolbar { settingsToolbarItem(isPresented: $showSettings) }
-            .sheet(isPresented: $showSettings) { SettingsView() }
-            .sheet(isPresented: $showCrypto) { CryptoDonationsView() }
-            .sheet(isPresented: $showReport) { ReportProblemView() }
-            .sheet(isPresented: $showReleaseNotes) { ReleaseNotesView() }
+            .padding(20)
+            .pageColumn()
         }
+        .background(AppBackground())
+        .navigationTitle(L("About"))
+        .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showCrypto) { CryptoDonationsView() }
+        .sheet(isPresented: $showReport) { ReportProblemView() }
+        .sheet(isPresented: $showReleaseNotes) { ReleaseNotesView() }
     }
 
     // MARK: Header
 
     private var header: some View {
-        BrandHeader(icon: "info.circle", image: "AppLogo", title: "SideInstaller",
-                    subtitle: L("an app by Frizzle & Cyberfilo")) {
+        BrandHeader(icon: "info.circle", image: "AppLogo", title: AppBrand.name) {
             Text(versionText)
                 .font(.footnote.monospaced())
                 .foregroundStyle(Theme.muted)
@@ -58,10 +54,21 @@ struct AboutView: View {
     private var summary: some View {
         PanelCard {
             VStack(alignment: .leading, spacing: 12) {
-                sectionTitle(L("About"), systemImage: "info.circle")
-                Text(L("SideInstaller installs SideStore and LiveContainer straight onto your iPhone, with no PC involved."))
+                sectionTitle(L("About this fork"), systemImage: "arrow.triangle.branch")
+                // The licence asks for the credit, the link and a clear note
+                // of the changes.
+                Text(L("A private, changed copy of %@ by FrizzleM & Cyberfilo. It isn't their app, and they don't support it.",
+                       AppBrand.upstream))
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
+                Text(L("Changed here: the Apps screen, sources and renewal, the app's own renewal, expiry reminders, navigation, the Russian translation, and the name and identifiers."))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                AboutRow(systemImage: "chevron.left.forwardslash.chevron.right",
+                         title: AppBrand.upstream,
+                         detail: L("The original app, by FrizzleM & Cyberfilo."),
+                         urlString: "https://github.com/FrizzleM/SideInstaller")
             }
         }
     }
@@ -74,11 +81,12 @@ struct AboutView: View {
                 sectionTitle(L("Links"), systemImage: "link")
                 AboutRow(systemImage: "list.bullet.rectangle",
                          title: L("Release notes"),
-                         detail: L("What changed in each version, from GitHub."),
+                         detail: L("What changed in each version of %@, from GitHub.", AppBrand.upstream),
                          action: { showReleaseNotes = true })
                 AboutRow(systemImage: "chevron.left.forwardslash.chevron.right",
                          title: L("Source code"),
-                         urlString: "https://github.com/FrizzleM/SideInstaller/tree/main")
+                         detail: L("This copy's repository. It's private."),
+                         urlString: "https://github.com/wsq4kar/pocket-store")
                 AboutRow(systemImage: "exclamationmark.bubble",
                          title: L("Report a problem"),
                          detail: L("Opens a GitHub issue with this app's details, its log and crash logs."),

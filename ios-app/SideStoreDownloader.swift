@@ -1955,7 +1955,7 @@ enum IPALibrary {
     }
 
     /// Every imported IPA, newest first: one per app, so each custom app
-    /// installed keeps the IPA My apps and Shortcuts refresh it from (#192).
+    /// installed keeps the IPA the Apps screen and Shortcuts refresh it from (#192).
     /// `dir` is for the tests.
     static func customImports(in dir: URL = IPALibrary.customDir) -> [Entry] {
         describe(namesIn: dir)

@@ -360,6 +360,10 @@ struct SourceListing: Identifiable, Equatable {
     }
 }
 
+extension SourceListing: Hashable {
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
 // MARK: - What was installed from a source
 
 /// A source's release as it was when SideInstaller installed it. The installed
@@ -481,12 +485,10 @@ final class SourcesManager: ObservableObject {
 
     private static let storeKey = "sources.urls"
 
-    /// Sources every copy of SideInstaller starts with, listed first. They
-    /// can't be removed: FrizzleM's own, with SideInstaller in it, kept up to
-    /// date with each release by the update-altsource workflow.
-    static let builtIn: [URL] = [
-        URL(string: "https://raw.githubusercontent.com/FrizzleM/SideInstaller/main/frizzlem.json")!,
-    ]
+    /// Sources every copy starts with, listed first, which can't be removed.
+    /// Upstream has its own here, which offers SideInstaller; the fork has
+    /// none, so that isn't offered beside it or over it.
+    static let builtIn: [URL] = []
 
     init() {
         let saved = (UserDefaults.standard.stringArray(forKey: Self.storeKey) ?? [])
@@ -817,11 +819,33 @@ final class SourcesManager: ObservableObject {
                                         release: SourceRelease(version, source: source))
         Engine.shared.receiveLink(link)
     }
+
+    /// The listing the Apps screen is installing, by its id, for the progress
+    /// on its icon.
+    @Published private(set) var installingID: String?
+
+    /// Downloads, signs and installs the newest version of `listing`'s app that
+    /// this iPhone's iOS takes, with no questions but the ones a run asks.
+    func installLatest(_ listing: SourceListing) {
+        let engine = Engine.shared
+        guard let version = listing.app.latest, version.runsHere,
+              !engine.isRunning, !engine.isImportingIPA else { return }
+        engine.log("Sources: \(listing.app.name) \(version.version) from \(version.downloadURL.absoluteString).")
+        engine.sourceDownload = (link: version.downloadURL,
+                                 release: SourceRelease(version, source: listing.sourceURL))
+        installingID = listing.id
+        engine.installLinkedIPA(version.downloadURL, customize: false)
+    }
+
+    /// The install is over, one way or the other.
+    func installEnded() {
+        if installingID != nil { installingID = nil }
+    }
 }
 
 // MARK: - Sources page
 
-/// The Sources page: add AltStore-format sources, browse their apps, see which
+/// The Sources tab: add AltStore-format sources, browse their apps, see which
 /// installed ones have updates, and install from them without fetching the
 /// IPA by hand.
 struct SourcesView: View {
@@ -830,7 +854,6 @@ struct SourcesView: View {
     /// What is installed comes from the Sideloaded apps page's device read.
     @ObservedObject var appsManager: SideloadedAppsManager
 
-    @State private var showSettings = false
     @State private var newSource = ""
     @FocusState private var fieldFocused: Bool
     /// The add-a-source field, opened from its button.
@@ -878,8 +901,10 @@ struct SourcesView: View {
         .scrollDismissesKeyboard(.interactively)
         .background(AppBackground())
         .refreshable { await manager.refresh() }
-        .toolbar { settingsToolbarItem(isPresented: $showSettings) }
-        .sheet(isPresented: $showSettings) { SettingsView() }
+        .onAppear {
+            // With no source yet, adding one is all there is to do here.
+            if manager.urls.isEmpty { showAdd = true }
+        }
         .task {
             appsManager.autoLoad()
             await manager.refreshMissing()
@@ -1233,42 +1258,6 @@ private struct Tag: View {
     }
 }
 
-/// An app's icon from its source, or a plain tile while it loads or when it
-/// has none. With `fallback`, that picture is tried when `url` fails (a
-/// developer with no GitHub picture shows their app's icon). `round` draws a
-/// person's picture in a circle.
-struct AppIconView: View {
-    let url: URL?
-    var fallback: URL? = nil
-    let side: CGFloat
-    var round = false
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: round ? side / 2 : side * 0.225, style: .continuous)
-        AsyncImage(url: url) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFill()
-            } else if case .failure = phase, let fallback {
-                AppIconView(url: fallback, side: side, round: round)
-            } else {
-                placeholder
-            }
-        }
-        .frame(width: side, height: side)
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Theme.hairline, lineWidth: 1))
-    }
-
-    private var placeholder: some View {
-        ZStack {
-            Rectangle().fill(Theme.raised)
-            Image(systemName: "app.dashed")
-                .font(.system(size: side * 0.4))
-                .foregroundStyle(Theme.muted)
-        }
-    }
-}
-
 // MARK: - App page
 
 /// One source app: install or update it, what's new, its description, and
@@ -1278,7 +1267,6 @@ struct SourceAppView: View {
     let listing: SourceListing
     @ObservedObject var manager: SourcesManager
 
-    @State private var showSettings = false
     @State private var confirm: SourceVersion?
     /// The beta track `confirm` is from, when it's from one.
     @State private var confirmTrack: String?
@@ -1316,8 +1304,6 @@ struct SourceAppView: View {
             .pageColumn()
         }
         .background(AppBackground())
-        .toolbar { settingsToolbarItem(isPresented: $showSettings) }
-        .sheet(isPresented: $showSettings) { SettingsView() }
         .alert(confirm.map { L("Install %@ %@?", app.name, $0.version) } ?? "",
                isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
             Button(L("Install")) {
@@ -1382,7 +1368,7 @@ struct SourceAppView: View {
                     if listing.isDowngrade(to: latest) {
                         ask(latest)
                     } else {
-                        manager.install(latest, of: app, from: listing.sourceURL)
+                        manager.installLatest(listing)
                     }
                 } label: {
                     HStack(spacing: 8) {

@@ -2,16 +2,15 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// The Install screen: an Apple ID, a build, and a step timeline while it runs.
+/// The manual Install page: a build, and a step timeline while it runs. Pushed
+/// from Settings › Advanced, whose `NavigationStack` this relies on; the Apps
+/// tab installs without it.
 struct ContentView: View {
     @Environment(Engine.self) private var engine
-    @EnvironmentObject private var updateChecker: UpdateChecker
     /// Observed so labels redraw when the language changes.
     @EnvironmentObject private var loc: Localizer
     @Environment(\.openURL) private var openURL
     @State private var showSettings = false
-    /// The version log, opened from the update banner's "What's new".
-    @State private var showReleaseNotes = false
     @State private var showImporter = false
     /// True while the pairing-file picker is up.
     @State private var showPairingImporter = false
@@ -32,100 +31,94 @@ struct ContentView: View {
     @FocusState private var linkFieldFocused: Bool
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 16) {
-                    header.cascadeItem(0)
-                    if updateChecker.showBanner {
-                        updateBanner.transition(.cardAppear)
-                    }
-                    appCard.cascadeItem(1)
-                    // SideInstaller on a free Apple ID's seven days, with a
-                    // paid certificate imported to sign it with for longer.
-                    if !engine.isRunning, let expiry = SelfResign.freeSignatureExpiry,
-                       let certificate = engine.selfResignCertificate {
-                        selfResignCard(certificate, expiry: expiry).cascadeItem(1)
-                    }
-                    // Below iOS 27 a pairing file must be imported, so show the
-                    // import card.
-                    if showsPairingCard {
-                        pairingFileCard.cascadeItem(2)
-                    }
-                    // Most-blocking requirement first: an unsupported iOS, then
-                    // the missing tunnel, where the direct route doesn't do
-                    // without one. No Wi-Fi card: without Wi-Fi, Mobile Data
-                    // Mode (beta) offers Airplane Mode instead.
-                    if !engine.isRunning {
-                        if !engine.osSupported {
-                            osRequirement.cascadeItem(cascade(2))
-                        // What to join or turn on, once there's a need to.
-                        } else if engine.showsConnectionNote {
-                            PanelCard { ConnectionNote() }.cascadeItem(cascade(2))
-                        }
-                    }
-                    // The Install button, which grows into the run's progress.
-                    // Drawn over what follows, so the button below tucks in
-                    // under it.
-                    installSurface
-                        .cascadeItem(cascade(3))
-                        .zIndex(1)
-                    // The progress outlives its run, so the button comes back
-                    // under it. The cascade handles its entrance (including
-                    // on a tab switch), so the transition only covers removal.
-                    if showProgress && !engine.isRunning {
-                        installButton
-                            .cascadeItem(cascade(4))
-                            .transition(.asymmetric(insertion: .identity, removal: .tuckUnder))
-                    }
-                    // The build's version, and from iOS 27 (which pairs itself)
-                    // the optional pairing-file import, folded away. Like the
-                    // button above, the cascade brings it back after a run.
-                    if showsAdvanced {
-                        advancedSection
-                            .cascadeItem(cascade(5))
-                            .transition(.asymmetric(insertion: .identity, removal: .quickFade))
-                    }
-                    // Guides, the pairing code, errors and success show as
-                    // `InstallPopup`, which `RootView` lays over the app.
-                    footer.cascadeItem(cascade(6))
+        ScrollView {
+            VStack(spacing: 16) {
+                header.cascadeItem(0)
+                appCard.cascadeItem(1)
+                // SideInstaller on a free Apple ID's seven days, with a
+                // paid certificate imported to sign it with for longer.
+                if !engine.isRunning, let expiry = SelfResign.freeSignatureExpiry,
+                   let certificate = engine.selfResignCertificate {
+                    selfResignCard(certificate, expiry: expiry).cascadeItem(1)
                 }
-                .padding(20)
-                .pageColumn()
-                // One modifier per piece of state, so only its own card animates.
-                .animation(.smooth(duration: 0.35), value: updateChecker.showBanner)
-                .animation(.smooth(duration: 0.35), value: engine.reach)
-                // The surface's change of shape, and what it pushes along.
-                .animation(.smooth(duration: 0.45), value: showProgress)
-                .animation(.smooth(duration: 0.4), value: engine.finished)
-                .animation(.smooth(duration: 0.35), value: engine.deviceSummary)
-                .animation(.smooth(duration: 0.3), value: engine.isRunning)
-                .animation(.smooth(duration: 0.35), value: engine.importedPairingName)
-                .animation(.smooth(duration: 0.35), value: advancedExpanded)
-                .animation(.smooth(duration: 0.35), value: showsAdvanced)
-            }
-            .background(AppBackground())
-            .toolbar { settingsToolbarItem(isPresented: $showSettings) }
-            .sheet(isPresented: $showSettings) { SettingsView() }
-            .sheet(isPresented: $showReleaseNotes) { ReleaseNotesView() }
-            .sheet(isPresented: $showImporter) {
-                FileImporterRepresentableView(allowedContentTypes: [.ipa]) { urls in
-                    guard let url = urls.first else { return }   // empty means cancelled
-                    Task { await engine.importCustomIPA(from: url) }
+                // Below iOS 27 a pairing file must be imported, so show the
+                // import card.
+                if showsPairingCard {
+                    pairingFileCard.cascadeItem(2)
                 }
-                .ignoresSafeArea()
-            }
-            .sheet(item: Bindable(engine).customizeRequest, onDismiss: { customizeRevision += 1 }) { request in
-                CustomizeView(request: request)
-            }
-            .sheet(isPresented: $showPairingImporter) {
-                FileImporterRepresentableView(allowedContentTypes: UTType.pairingFileTypes) { urls in
-                    guard let url = urls.first else { return }   // empty means cancelled
-                    Task { await engine.importPairingFile(from: url) }
+                // Most-blocking requirement first: an unsupported iOS, then
+                // the missing tunnel, where the direct route doesn't do
+                // without one. No Wi-Fi card: without Wi-Fi, Mobile Data
+                // Mode (beta) offers Airplane Mode instead.
+                if !engine.isRunning {
+                    if !engine.osSupported {
+                        osRequirement.cascadeItem(cascade(2))
+                    // What to join or turn on, once there's a need to.
+                    } else if engine.showsConnectionNote {
+                        PanelCard { ConnectionNote() }.cascadeItem(cascade(2))
+                    }
                 }
-                .ignoresSafeArea()
+                // The Install button, which grows into the run's progress.
+                // Drawn over what follows, so the button below tucks in
+                // under it.
+                installSurface
+                    .cascadeItem(cascade(3))
+                    .zIndex(1)
+                // The progress outlives its run, so the button comes back
+                // under it. The cascade handles its entrance (including
+                // on a tab switch), so the transition only covers removal.
+                if showProgress && !engine.isRunning {
+                    installButton
+                        .cascadeItem(cascade(4))
+                        .transition(.asymmetric(insertion: .identity, removal: .tuckUnder))
+                }
+                // The build's version, and from iOS 27 (which pairs itself)
+                // the optional pairing-file import, folded away. Like the
+                // button above, the cascade brings it back after a run.
+                if showsAdvanced {
+                    advancedSection
+                        .cascadeItem(cascade(5))
+                        .transition(.asymmetric(insertion: .identity, removal: .quickFade))
+                }
+                // Guides, the pairing code, errors and success show as
+                // `InstallPopup`, which `RootView` lays over the app.
+                footer.cascadeItem(cascade(6))
             }
-            .scrollDismissesKeyboard(.interactively)
+            .padding(20)
+            .pageColumn()
+            // One modifier per piece of state, so only its own card animates.
+            .animation(.smooth(duration: 0.35), value: engine.reach)
+            // The surface's change of shape, and what it pushes along.
+            .animation(.smooth(duration: 0.45), value: showProgress)
+            .animation(.smooth(duration: 0.4), value: engine.finished)
+            .animation(.smooth(duration: 0.35), value: engine.deviceSummary)
+            .animation(.smooth(duration: 0.3), value: engine.isRunning)
+            .animation(.smooth(duration: 0.35), value: engine.importedPairingName)
+            .animation(.smooth(duration: 0.35), value: advancedExpanded)
+            .animation(.smooth(duration: 0.35), value: showsAdvanced)
         }
+        .background(AppBackground())
+        .toolbar { settingsToolbarItem(isPresented: $showSettings) }
+        .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $showImporter) {
+            FileImporterRepresentableView(allowedContentTypes: [.ipa]) { urls in
+                guard let url = urls.first else { return }   // empty means cancelled
+                Task { await engine.importCustomIPA(from: url) }
+            }
+            .ignoresSafeArea()
+        }
+        // The sheet itself is `RootView`'s, as links open it over any tab.
+        .onChange(of: engine.customizeRequest?.id) { _, request in
+            if request == nil { customizeRevision += 1 }
+        }
+        .sheet(isPresented: $showPairingImporter) {
+            FileImporterRepresentableView(allowedContentTypes: UTType.pairingFileTypes) { urls in
+                guard let url = urls.first else { return }   // empty means cancelled
+                Task { await engine.importPairingFile(from: url) }
+            }
+            .ignoresSafeArea()
+        }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     // MARK: Derived visibility
@@ -171,7 +164,7 @@ struct ContentView: View {
     // MARK: Header
 
     private var header: some View {
-        BrandHeader(icon: "arrow.down.app", image: "AppLogo", title: "SideInstaller") {
+        BrandHeader(icon: "arrow.down.app", image: "AppLogo", title: L("Manual install")) {
             statusDot
                 .transition(.opacity)
                 .id(statusDotID)
@@ -208,91 +201,11 @@ struct ContentView: View {
 
     /// A quiet brand credit at the foot of the screen.
     private var footer: some View {
-        Text(L("an app by Frizzle & Cyberfilo"))
+        Text(AppBrand.credit)
             .font(.caption)
             .foregroundStyle(Theme.muted)
             .frame(maxWidth: .infinity)
             .padding(.top, 8)
-    }
-
-    // MARK: Update banner
-
-    /// Notice shown when GitHub advertises a newer version than this build.
-    private var updateBanner: some View {
-        PanelCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: "arrow.up.circle")
-                        .font(.title3)
-                        .foregroundStyle(Theme.accent)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L("Update available"))
-                            .font(.subheadline.weight(.medium))
-                        Text(L("SideInstaller %@ is available — you're on %@.",
-                               updateChecker.latestVersion ?? "", updateChecker.currentVersion))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 4)
-                    Button {
-                        updateChecker.dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
-                            .background(Circle().fill(Theme.control))
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain, sound: .dismiss)
-                }
-                HStack(spacing: 20) {
-                    Menu {
-                        updateOptions
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(L("Get the latest version"))
-                            Image(systemName: "chevron.down")
-                        }
-                    }
-                    // The new version's notes, and the ones before it.
-                    Button(L("What's new")) { showReleaseNotes = true }
-                        .buttonStyle(.plain, sound: .tick)
-                }
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(Theme.accent)
-            }
-        }
-    }
-
-    /// The ways to get the new version: the website's signed build, the
-    /// release signed and installed here with the Apple ID's certificate, or,
-    /// with LiveContainer on this iPhone, the release installed inside it.
-    @ViewBuilder
-    private var updateOptions: some View {
-        Button {
-            if let url = URL(string: UpdateChecker.installPageURL) { openURL(url) }
-        } label: {
-            Label(L("From the website"), systemImage: "safari")
-        }
-        // A certificate picked under Settings › Signing signs it in place of
-        // the Apple ID, as this copy's update or, from another team, beside it.
-        Button {
-            if let url = URL(string: UpdateChecker.releaseIPAURL) { engine.installLinkedIPA(url, customize: false) }
-        } label: {
-            Label(SigningIdentityStore.shared.selected == nil ? L("Sign it with your Apple ID")
-                                                              : L("Sign it with your certificate"),
-                  systemImage: "signature")
-        }
-        .disabled(engine.isRunning || engine.isImportingIPA)
-        if engine.liveContainerInstalled {
-            Button {
-                if let url = URL(string: UpdateChecker.releaseIPAURL) { engine.installInLiveContainer(url) }
-            } label: {
-                Label(L("Install it in LiveContainer"), systemImage: "shippingbox")
-            }
-        }
     }
 
     // MARK: App picker

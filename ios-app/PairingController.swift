@@ -27,7 +27,10 @@ final class PairingController {
 
     static let shared = PairingController()
 
-    private let hostName = "SideInstaller"
+    /// What Settings lists as “Pair with …”. The pairing record's identifier is
+    /// derived from it, so the fork's own name keeps this record apart from an
+    /// upstream SideInstaller's on the same iPhone.
+    private let hostName = "Pocket Store"
     private let hostModel = "Mac17,7"   // device sees a Mac-like pairing host
     /// Where this iPhone's own host listens: IPv6 and IPv4, since an IPv6
     /// socket takes both on iOS. Settings dials the host at an address this

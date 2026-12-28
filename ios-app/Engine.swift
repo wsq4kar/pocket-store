@@ -587,7 +587,7 @@ final class Engine {
 
     /// Name of the build that was installed, or is selected.
     var installedSourceName: String {
-        if resignedItself { return signedDisplayName ?? "SideInstaller" }
+        if resignedItself { return signedDisplayName ?? AppBrand.name }
         let source = installedBuild
         if source == .custom, let signed = signedDisplayName { return signed }
         return source.displayName
@@ -595,7 +595,7 @@ final class Engine {
 
     /// Home-screen name of the app that landed on the device.
     var installedAppName: String {
-        if resignedItself { return signedDisplayName ?? "SideInstaller" }
+        if resignedItself { return signedDisplayName ?? AppBrand.name }
         return installedBuild.pairingAppDisplayName
             ?? signedDisplayName
             ?? L("your app")
@@ -633,7 +633,7 @@ final class Engine {
     /// How often `forgetAppleSession` has run. A sign-in that began before the
     /// last time was for an Apple ID or team no longer in use.
     @ObservationIgnored private var forgottenSignIns = 0
-    /// True while My apps or the Sideloaded apps page refreshes apps signed
+    /// True while the Apps screen or the Sideloaded apps page refreshes apps signed
     /// with the saved Apple ID.
     var refreshUsesSavedAccount = false
     /// True while Side by Side signs with an Apple ID saved here.
@@ -2633,7 +2633,8 @@ final class Engine {
     /// with” or another app: `.mobiledevicepairing` and `.plist` are pairing
     /// files, anything else is treated as an IPA. False, with the file left
     /// out, while an install or a refresh goes: they read both as they go, and
-    /// a new pairing file closes the link they use.
+    /// a new pairing file closes the link they use. An IPA is offered to
+    /// install as soon as it's in.
     @MainActor
     func open(_ file: URL) -> Bool {
         let isPairingFile = ["mobiledevicepairing", "plist"].contains(file.pathExtension.lowercased())
@@ -2648,7 +2649,13 @@ final class Engine {
             Task { await importPairingFile(from: file) }
         } else {
             installSource = .custom
-            Task { await importCustomIPA(from: file) }
+            Task {
+                guard !isImportingIPA else { return }
+                await importCustomIPA(from: file)
+                // The Customize sheet says what is about to be installed, and
+                // its Install starts the run.
+                if lastError == nil { runOneClick(customize: true) }
+            }
         }
         return true
     }
@@ -3208,7 +3215,7 @@ final class Engine {
         setStep(.install, .active)
         installProgress = 0
         let path = pairingFilePath ?? PairingController.pairingFilePath()
-        // So My apps can tell it from apps other tools installed. SideInstaller
+        // So the Apps screen can tell it from apps other tools installed. SideInstaller
         // installing itself is noted first: iOS ends this process as it
         // replaces the app, before anything after the install runs (#194).
         let installed = signedAppBundleID()
@@ -5037,7 +5044,8 @@ final class Engine {
     ///
     /// With no `ipaPath`, no IPA here is known to be the app's, and another
     /// build with its bundle ID would replace it: a new profile is all it gets,
-    /// whatever the setting.
+    /// whatever the setting. This app itself is the exception: whatever
+    /// installed it first, a copy of its own bundle stands in for the IPA.
     @MainActor
     func refreshInstalledApp(named name: String, bundleID: String, ipaPath: String?,
                              installed: SideloadedAppStatus? = nil) async throws {
@@ -5067,7 +5075,20 @@ final class Engine {
                 if usedDeviceLink { try await MobileDataMode.shared.requireInternet(.signing) }
             }
         }
-        guard let ipaPath else {
+        var ownCopy: URL?
+        if ipaPath == nil, identity == nil {
+            ownCopy = try await ownBundleToSign(bundleID: bundleID)
+        }
+        defer {
+            // The copy is in a folder of its own.
+            if let ownCopy { try? FileManager.default.removeItem(at: ownCopy.deletingLastPathComponent()) }
+        }
+        if ownCopy != nil {
+            log("Signing \(name) again from its own bundle.")
+            // The device link may have needed Airplane Mode.
+            try await MobileDataMode.shared.requireInternet(.signing)
+        }
+        guard let ipaPath = ipaPath ?? ownCopy?.path else {
             throw EngineError.message(L("%@ has to be signed again this time, and SideInstaller doesn't have the IPA it was installed from. Install it again from the Install tab, with that IPA or a newer one. It keeps its data.",
                                         name))
         }
@@ -5112,6 +5133,20 @@ final class Engine {
         } else {
             log("\(name) refreshed — its seven days start again now.")
         }
+    }
+
+    /// A copy of this app's bundle to sign and install over it, when
+    /// `bundleID` is this app's; nil for any other app. Nil too when the team
+    /// signing now isn't the one in the bundle ID, or it runs inside
+    /// LiveContainer, whose bundle isn't its own.
+    @MainActor
+    private func ownBundleToSign(bundleID: String) async throws -> URL? {
+        guard !Self.runsInLiveContainer, bundleID == Bundle.main.bundleIdentifier,
+              let team = refreshTeamID,
+              let base = SelfResign.unsignedBundleID(of: bundleID, team: team) else { return nil }
+        return try await Task.detached(priority: .userInitiated) {
+            try SelfResign.copyOfThisApp(renaming: bundleID, to: base)
+        }.value
     }
 
     // MARK: Refreshing with a profile only
@@ -5820,7 +5855,7 @@ final class Engine {
 
 /// Computed so text is localized when read and follows language changes.
 enum Guides {
-    /// From My apps: the shortcut that refreshes every app on a schedule, with
+    /// From the Apps screen: the shortcut that refreshes every app on a schedule, with
     /// SideInstaller's own action (`RefreshAllAppsIntent`). The loopback is a
     /// step of it only where the pairing file needs one.
     static func refreshDaily(needsLoopback: Bool) -> Guide {
