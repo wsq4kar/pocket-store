@@ -38,11 +38,17 @@ jobs:
           OUTPUT: ${{ runner.temp }}/ipa/PocketStore.ipa
           DERIVED_DATA: ${{ runner.temp }}/DerivedData
         run: bash scripts/build-ipa.sh
-      - name: Put the IPA on the private "latest" release
+      # The repository is public and the licence allows sharing source only,
+      # so the built app leaves the runner encrypted.
+      - name: Put the encrypted IPA on the "latest" release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          IPA_KEY: ${{ secrets.IPA_KEY }}
           IPA: ${{ runner.temp }}/ipa/PocketStore.ipa
         run: |
-          gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --title "Latest build" --notes "Private build" --target "$GITHUB_SHA"
-          gh release upload latest "$IPA" --clobber
+          set -euo pipefail
+          test -n "$IPA_KEY"
+          openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in "$IPA" -out "$IPA.enc" -pass env:IPA_KEY
+          gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --title "Latest build" --notes "Encrypted personal build" --target "$GITHUB_SHA"
+          gh release upload latest "$IPA.enc" --clobber
