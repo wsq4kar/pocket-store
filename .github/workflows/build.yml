@@ -1,0 +1,46 @@
+name: build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['ios-app/**', 'ios-live-activity/**', 'rust-core/**', 'project.yml', '.github/workflows/build.yml']
+concurrency:
+  group: build
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  XCODE_VERSION: "27.1"
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+jobs:
+  ipa:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Select Xcode
+        run: |
+          for c in "/Applications/Xcode_${XCODE_VERSION}.app" /Applications/Xcode_"${XCODE_VERSION}"_*.app; do
+            [[ -d "$c" ]] && { echo "DEVELOPER_DIR=$c/Contents/Developer" >> "$GITHUB_ENV"; break; }
+          done
+      - name: Install build tools
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          rustup target add aarch64-apple-ios
+      - id: ffi
+        uses: actions/cache@v4
+        with:
+          path: SideInstallerFFI.xcframework
+          key: ffi-ios-${{ env.XCODE_VERSION }}-${{ hashFiles('rust-core/**', 'build-rust.sh') }}
+      - name: Build the IPA
+        env:
+          VERSION: "1.0.0"
+          OUTPUT: ${{ runner.temp }}/ipa/PocketStore.ipa
+          DERIVED_DATA: ${{ runner.temp }}/DerivedData
+        run: bash scripts/build-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PocketStore-unsigned
+          path: ${{ runner.temp }}/ipa/PocketStore.ipa
+          if-no-files-found: error
+          retention-days: 14
