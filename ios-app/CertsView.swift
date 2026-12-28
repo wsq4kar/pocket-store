@@ -10,7 +10,6 @@ struct CertsView: View {
     @EnvironmentObject private var loc: Localizer
     @ObservedObject var manager: CertManager
 
-    @State private var showSettings = false
     /// The certificate the user tapped "Revoke" on, pending confirmation.
     @State private var pendingRevoke: DevCert?
     /// The certificate the user tapped "Export" on, pending a password (or none).
@@ -53,24 +52,29 @@ struct CertsView: View {
             .animation(.smooth(duration: 0.35), value: manager.teamSummary)
         }
         .background(AppBackground())
-        .toolbar { settingsToolbarItem(isPresented: $showSettings) }
-        .sheet(isPresented: $showSettings) { SettingsView() }
         .onAppear { manager.autoLoad() }
         .alert(L("Revoke this certificate?"),
                isPresented: Binding(get: { pendingRevoke != nil },
                                     set: { if !$0 { pendingRevoke = nil } })) {
-            Button(L("Revoke"), role: .destructive) {
-                if let cert = pendingRevoke { manager.revoke(cert) }
-                pendingRevoke = nil
+            if let cert = pendingRevoke, cert.signedSideInstaller, SideloadedAppsManager.ownBundleID != nil {
+                // Alone, it would leave this app unable to open.
+                Button(L("Revoke and sign again"), role: .destructive) {
+                    SideloadedAppsManager.shared.signOwnCopy(revoking: cert)
+                    pendingRevoke = nil
+                }
+            } else {
+                Button(L("Revoke"), role: .destructive) {
+                    if let cert = pendingRevoke { manager.revoke(cert) }
+                    pendingRevoke = nil
+                }
             }
             Button(L("Cancel"), role: .cancel) { pendingRevoke = nil }
         } message: {
             if let cert = pendingRevoke {
-                Text(L("“%@” will be revoked. Apps already signed with it will stop launching on every device. This can't be undone.",
-                       cert.displayName)
-                     + (cert.signedSideInstaller
-                        ? " " + L("Revoking the certificate SideInstaller itself is signed with stops it from opening too, until it's installed again.")
-                        : ""))
+                Text(cert.signedSideInstaller
+                     ? CertReplacement.ownWarning(for: cert)
+                     : L("“%@” will be revoked. Apps already signed with it will stop launching on every device. This can't be undone.",
+                         cert.displayName))
             }
         }
     }
@@ -420,6 +424,7 @@ struct AppleIDCertificateImportSheet: View {
                     }
                 }
             }
+            .formPage()
             .navigationTitle(L("Import Certificate"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

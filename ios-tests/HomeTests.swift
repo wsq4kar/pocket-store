@@ -108,6 +108,36 @@ struct HomeTests {
         #expect(none?.date == nil)
     }
 
+    // MARK: Automatic renewal
+
+    @Test("Apps come due with four days left, and stay due once they've expired")
+    func due() {
+        #expect(!AutoRenewalPolicy.isDue(record("a", days: 5), now: Self.now))
+        #expect(AutoRenewalPolicy.isDue(record("a", days: 4), now: Self.now))
+        #expect(AutoRenewalPolicy.isDue(record("a", days: -1), now: Self.now))
+        #expect(!AutoRenewalPolicy.isDue(record("a"), now: Self.now))
+    }
+
+    @Test("The next attempt waits for the first app to come due, and out a failure's pause")
+    func nextAttempt() {
+        let week = [record("a", days: 7), record("b", days: 6), record("c")]
+        #expect(AutoRenewalPolicy.nextAttempt(for: week, now: Self.now, notBefore: nil)
+                == Self.now.addingTimeInterval(2 * Self.day))
+        let soon = [record("a", days: 1)]
+        #expect(AutoRenewalPolicy.nextAttempt(for: soon, now: Self.now, notBefore: nil)
+                == Self.now.addingTimeInterval(3_600))
+        let pause = Self.now.addingTimeInterval(4 * 3_600)
+        #expect(AutoRenewalPolicy.nextAttempt(for: soon, now: Self.now, notBefore: pause) == pause)
+        #expect(AutoRenewalPolicy.nextAttempt(for: [record("c")], now: Self.now, notBefore: nil) == nil)
+    }
+
+    @Test("A copy on the revoked certificate has to be signed; one on another is done")
+    func certificateRecovery() {
+        #expect(SelfResign.recoveryState(revoked: nil, serials: ["A1"]) == .none)
+        #expect(SelfResign.recoveryState(revoked: "A1", serials: ["A1", "FF"]) == .needsSigning)
+        #expect(SelfResign.recoveryState(revoked: "A1", serials: ["B2", "FF"]) == .done)
+    }
+
     @Test("This app's own copy is added, or replaces an older reading of it")
     func ownCopy() {
         let own = record("own", days: 7)

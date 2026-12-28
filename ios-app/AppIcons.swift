@@ -9,10 +9,10 @@ import UIKit
 struct AppIconTemplate: View {
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(white: 0.22), Color(white: 0.14)],
+            LinearGradient(colors: [Color(white: 0.985), Color(white: 0.945)],
                            startPoint: .top, endPoint: .bottom)
             IconGrid()
-                .stroke(Color.white.opacity(0.18), lineWidth: 0.75)
+                .stroke(Theme.ink.opacity(0.16), lineWidth: 0.75)
         }
         .accessibilityHidden(true)
     }

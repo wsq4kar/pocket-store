@@ -130,7 +130,7 @@ enum RenewalReminder {
 
     /// Asks to allow notifications the first time, then sets the reminder.
     static func start() async {
-        if isEnabled, await status() == .notDetermined {
+        if isEnabled || AutoRenewal.isEnabled, await status() == .notDetermined {
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
         }
         update()
@@ -190,6 +190,15 @@ enum DaysLeft {
         case .one:  return L("One|%d day left", count)
         case .few:  return L("Few|%d days left", count)
         case .many: return L("Many|%d days left", count)
+        }
+    }
+
+    /// The word under the number alone: "3" over "days".
+    static func unit(_ count: Int) -> String {
+        switch form(of: count, in: Localizer.shared.language.resolved) {
+        case .one:  return L("One|day")
+        case .few:  return L("Few|days")
+        case .many: return L("Many|days")
         }
     }
 

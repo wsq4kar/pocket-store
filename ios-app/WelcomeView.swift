@@ -67,8 +67,8 @@ struct SetupView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(AppBackground())
-        .preferredColorScheme(.dark)
+        .background(AppBackground(draws: true))
+        .preferredColorScheme(.light)
         .task {
             // A beat for the first page to be drawn where it starts from.
             try? await Task.sleep(for: .milliseconds(150))
@@ -213,7 +213,7 @@ private struct TermsPage: View {
         return LogoArt("AppLogo")
             .frame(width: 96, height: 96)
             .clipShape(tile)
-            // The art's dark tile would melt into the page without it.
+            // The art's white tile would melt into the page without it.
             .overlay(tile.strokeBorder(Theme.hairline, lineWidth: 1))
     }
 
@@ -228,7 +228,7 @@ private struct TermsPage: View {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
                             .fill(accepted ? Theme.fill : Theme.control)
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Theme.ice.opacity(accepted ? 0 : 0.3), lineWidth: 1)
+                            .strokeBorder(Theme.ink.opacity(accepted ? 0 : 0.3), lineWidth: 1)
                         Image(systemName: "checkmark")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(Theme.onFill)
@@ -430,7 +430,7 @@ private struct SetupProgressBar: View {
             ForEach(1...total, id: \.self) { index in
                 SegmentFill(fraction: index <= filled ? 1 : 0)
                     .fill(Theme.accent)
-                    .background(Capsule().fill(Theme.ice.opacity(0.12)))
+                    .background(Capsule().fill(Theme.ink.opacity(0.1)))
                     .frame(height: 4)
             }
         }

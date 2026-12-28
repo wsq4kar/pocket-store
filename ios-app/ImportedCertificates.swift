@@ -645,6 +645,33 @@ enum SelfResign {
         return expires
     }
 
+    // MARK: After the certificate that signed this copy is revoked
+
+    /// Where this copy stands once the certificate that signed it was revoked
+    /// here, to be replaced with one of this app's own (error 7460).
+    enum Recovery: Equatable {
+        /// Nothing of the kind is under way.
+        case none
+        /// It still has the revoked signature: it won't open again.
+        case needsSigning
+        /// It has been signed again, and this is that copy.
+        case done
+    }
+
+    static let revokedSerialKey = "revokedOwnCertificate"
+
+    static var recovery: Recovery {
+        recoveryState(revoked: UserDefaults.standard.string(forKey: revokedSerialKey),
+                      serials: InstalledSigner.certificateSerials)
+    }
+
+    /// `recovery` for the serial noted as it was revoked, against those in the
+    /// running copy's signature, both as `CodeSignature.portalSerial` has them.
+    static func recoveryState(revoked: String?, serials: Set<String>) -> Recovery {
+        guard let revoked, !revoked.isEmpty else { return .none }
+        return serials.contains(revoked) ? .needsSigning : .done
+    }
+
     /// The bundle ID the re-signed copy installs as: this one's, with the
     /// signing team's ID at its end swapped for `newTeam`'s, the way
     /// SideStore and iLoader name it, or `newTeam`'s added.

@@ -61,7 +61,7 @@ struct AboutView: View {
                        AppBrand.upstream))
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(L("Changed here: the Apps screen, sources and renewal, the app's own renewal, expiry reminders, navigation, the Russian translation, and the name and identifiers."))
+                Text(L("Changed here: the white look and the icon, the Apps screen, sources and renewal, automatic renewal, expiry reminders, replacing another program's certificate, navigation, the Russian translation, and the name and identifiers."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

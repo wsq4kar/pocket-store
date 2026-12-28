@@ -214,44 +214,51 @@ final class CertManager: ObservableObject {
     /// the install) runs only if Apple accepted the revocation.
     @MainActor
     func revoke(_ cert: DevCert, onSuccess: (() -> Void)? = nil) {
-        guard isSignedIn, revokingID == nil, !isWorking else { return }
+        Task { @MainActor in
+            if await revokeAndWait(cert) { onSuccess?() }
+        }
+    }
+
+    /// `revoke`, returning whether Apple accepted it. Why it didn't comes up as
+    /// this manager's popup.
+    @MainActor
+    func revokeAndWait(_ cert: DevCert) async -> Bool {
+        guard isSignedIn, revokingID == nil, !isWorking else { return false }
         let serial = cert.serialNumber
         guard !serial.isEmpty else {
             lastError = ErrorHelp.explained(L("This certificate has no serial number, so it can't be revoked."))
-            return
+            return false
         }
         revokingID = cert.id
         lastError = nil
         engine.log("Certificates: revoking \(cert.displayName) (\(serial)) …")
         let began = signOuts
-        Task { @MainActor in
-            do {
-                try await onQueue { try self.performRevoke(serial: serial) }
-            } catch {
-                revokingID = nil
-                loadEnded(arrived: false)
-                guard signOuts == began else { return }
-                lastError = short(error)
-                engine.log("⛔️ Revoke failed: \(lastError ?? "")")
-                return
-            }
-            engine.log("Certificates: revoked \(cert.displayName).")
-            // Apple has revoked it, so a list that can't be read again is no
-            // failed revoke: the certificate just leaves the one shown.
-            do {
-                let list = try await onQueue { try self.performList() }
-                try checkNotSignedOut(since: began)
-                certs = list
-            } catch {
-                if signOuts == began {
-                    certs.removeAll { $0.id == cert.id }
-                    engine.log("⚠️ Certificates: couldn't read the list again after the revoke (\(short(error))).")
-                }
-            }
+        do {
+            try await onQueue { try self.performRevoke(serial: serial) }
+        } catch {
             revokingID = nil
-            loadEnded(arrived: signOuts == began)
-            if signOuts == began { onSuccess?() }
+            loadEnded(arrived: false)
+            guard signOuts == began else { return false }
+            lastError = short(error)
+            engine.log("⛔️ Revoke failed: \(lastError ?? "")")
+            return false
         }
+        engine.log("Certificates: revoked \(cert.displayName).")
+        // Apple has revoked it, so a list that can't be read again is no
+        // failed revoke: the certificate just leaves the one shown.
+        do {
+            let list = try await onQueue { try self.performList() }
+            try checkNotSignedOut(since: began)
+            certs = list
+        } catch {
+            if signOuts == began {
+                certs.removeAll { $0.id == cert.id }
+                engine.log("⚠️ Certificates: couldn't read the list again after the revoke (\(short(error))).")
+            }
+        }
+        revokingID = nil
+        loadEnded(arrived: signOuts == began)
+        return signOuts == began
     }
 
     /// Writes the certificate SideInstaller signs with and its private key to a

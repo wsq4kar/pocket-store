@@ -196,7 +196,7 @@ final class WireGuardServer {
     @MainActor
     func update() {
         if UIApplication.shared.applicationState != .background
-            || Engine.shared.isRunning || KeepAlive.isHolding {
+            || Engine.shared.isRunning || KeepAlive.isHolding || AutoRenewal.shared.isHolding {
             start()
             return
         }

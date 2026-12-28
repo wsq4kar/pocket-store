@@ -1,64 +1,58 @@
 import SwiftUI
 
-/// The app's shared visual language: a ramp of dark surfaces, a few shades of
-/// one colour with a job each, and the cards, buttons and headers every screen
-/// is composed from.
+/// The app's shared visual language: white pages with a fine grid on them, ink
+/// for text, one accent, and the cards, buttons and headers every screen is
+/// composed from.
 ///
-/// Both colours are the user's, picked in Settings (`AppColor`), blue until
-/// then. The secondary one tints the surfaces, which stay so dark they read as
-/// night whatever it is; the page behind them is always near-black. The main
-/// one's shades are kept apart by what they do: `shade` for the logo art,
-/// `wash` for the top of a page, `fill` for what's filled (the main button),
-/// `accent` for what's drawn on the dark (progress, links, the selection).
-/// Depth comes from a step between surfaces and a hairline edge.
+/// The accent is the user's, picked in Settings (`AppColor`), blue until then.
+/// Its shades are kept apart by what they do: `fill` for what's filled (the
+/// main button), `accent` for what's drawn on white (progress, links, the
+/// selection), `tint` for the faint patterns and washes. Depth comes from a
+/// hairline edge and a soft shadow.
 ///
 /// Read the colours in a view's body, which is what redraws it when another
 /// one is picked.
 enum Theme {
-    // MARK: Ramp
+    // MARK: Surfaces
 
-    /// The page behind everything: a navy so deep it reads as black until a
-    /// card sits on it. The one surface that never changes.
-    static let page = RGBColor.page.color
-
-    private static var surfaces: SurfacePalette { AppColor.shared.surfaces }
-
+    /// The page behind everything.
+    static let page = Color.white
+    /// The page behind a form's white rows.
+    static let formPage = RGBColor.formPage.color
     /// A card on the page.
-    static var card: Color { surfaces.card.color }
-    /// One step above a card: popups, which float over the dimmed app.
-    static var raised: Color { surfaces.raised.color }
-    /// The pale tone that controls and edges are drawn in, faintly, so they
-    /// stay in the ramp's hue instead of greying it.
-    static var ice: Color { surfaces.ice.color }
-    /// A control's fill, a step up from whatever it sits on.
-    static var control: Color { ice.opacity(0.07) }
+    static let card = Color.white
+    /// Popups, which float over the dimmed app, and pictures still loading.
+    static let raised = Color.white
+    /// Text, and the tone controls and edges are drawn in, faintly.
+    static let ink = RGBColor.ink.color
+    /// A control's fill, a step down from whatever it sits on.
+    static let control = ink.opacity(0.05)
     /// The edge of a card or control.
-    static var hairline: Color { ice.opacity(0.1) }
-    /// Captions, meta and quiet icons: at least 4.5:1 on a popup and more on
-    /// a card.
-    static var muted: Color { surfaces.muted.color }
+    static let hairline = ink.opacity(0.1)
+    /// The page grid's lines.
+    static let gridLine = ink.opacity(0.09)
+    /// Captions, meta and quiet icons: at least 4.5:1 on every surface above.
+    static let muted = RGBColor.inkMuted.color
 
     // MARK: Colour
 
-    private static var palette: AccentPalette { AppColor.shared.palette }
+    private static var palette: LightPalette { AppColor.shared.palette }
 
-    /// The deep shade of the logo art's patterns.
-    static var shade: Color { palette.shade.color }
-    /// The wash at the top of every page.
-    static var wash: Color { palette.wash.color }
+    /// The faint patterns and washes.
+    static var tint: Color { palette.tint.color }
     /// What's filled: the main button and a ticked box.
     static var fill: Color { palette.fill.color }
-    /// What's drawn on `fill`: white, or near-black on a light one.
+    /// What's drawn on `fill`: white, or ink on a light one.
     static var onFill: Color { palette.onFill.color }
-    /// What's drawn on the dark: progress, the selection, links and a card's
+    /// What's drawn on white: progress, the selection, links and a card's
     /// label icon. At least 4.5:1 on every surface above.
     static var accent: Color { palette.accent.color }
     /// Done, connected, granted.
-    static let positive = Color(red: 76 / 255, green: 195 / 255, blue: 138 / 255)
+    static let positive = Color(red: 24 / 255, green: 121 / 255, blue: 78 / 255)
     /// Something needs the user, or will soon.
-    static let warning = Color(red: 229 / 255, green: 161 / 255, blue: 64 / 255)
+    static let warning = Color(red: 171 / 255, green: 83 / 255, blue: 0 / 255)
     /// Failed, missing, can't be undone.
-    static let negative = Color(red: 229 / 255, green: 72 / 255, blue: 77 / 255)
+    static let negative = Color(red: 206 / 255, green: 44 / 255, blue: 49 / 255)
 
     // MARK: Shape
 
@@ -81,27 +75,91 @@ enum Theme {
 extension View {
     /// Holds a page's content to `Theme.columnWidth`, centred. Goes inside the
     /// page's scroll view, which still spans the window, so the page scrolls
-    /// from anywhere and its backdrop fills the screen.
+    /// from anywhere and its backdrop fills the screen. The room at the foot
+    /// lets the last card scroll clear of the floating tab bar.
     func pageColumn() -> some View {
-        frame(maxWidth: Theme.columnWidth)
+        padding(.bottom, 40)
+            .frame(maxWidth: Theme.columnWidth)
             .frame(maxWidth: .infinity)
     }
 }
 
 // MARK: - Background
 
-/// The page every screen sits on: the night-blue page with a wash of colour at
-/// the top, where each page's logo tile and title sit, gone by the middle of
-/// a phone's screen. Still: nothing in it moves.
+/// The page every screen sits on: white, with a fine grid that fades towards
+/// the foot and a breath of the accent at the top. Drawn once and left alone;
+/// with `draws`, the grid's lines grow across the page as it first shows.
 struct AppBackground: View {
+    /// A form's page: a shade darker, so its white rows stand out.
+    var grouped = false
+    /// Draws the grid in, once, for the first-run setup.
+    var draws = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isDrawn = false
+
     var body: some View {
-        Theme.page
-            .overlay(alignment: .top) {
-                EllipticalGradient(colors: [Theme.wash.opacity(0.4), Theme.wash.opacity(0)],
-                                   center: .top, startRadiusFraction: 0, endRadiusFraction: 1)
-                    .frame(height: 480)
-            }
-            .ignoresSafeArea()
+        let still = !draws || reduceMotion
+        ZStack(alignment: .top) {
+            grouped ? Theme.formPage : Theme.page
+            LinearGradient(colors: [Theme.tint.opacity(0.55), Theme.tint.opacity(0)],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(height: 320)
+            PageGrid(drawn: still || isDrawn ? 1 : 0)
+                // Faded in the stroke itself: a mask would be drawn again with
+                // every frame that scrolls over it.
+                .stroke(LinearGradient(colors: [Theme.gridLine, Theme.gridLine.opacity(0.3)],
+                                       startPoint: .top, endPoint: .bottom),
+                        lineWidth: 0.5)
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+        .onAppear {
+            guard !still else { return }
+            withAnimation(.smooth(duration: 1.4)) { isDrawn = true }
+        }
+    }
+}
+
+/// The page grid: square cells counted out from the middle, so a page looks
+/// the same from its left and its right. `drawn` grows each line from its end,
+/// 0 for none of it to 1 for all.
+struct PageGrid: Shape {
+    static let cell: CGFloat = 24
+
+    var drawn: CGFloat = 1
+
+    var animatableData: CGFloat {
+        get { drawn }
+        set { drawn = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        guard drawn > 0, rect.width > 0, rect.height > 0 else { return path }
+        let height = rect.height * min(drawn, 1)
+        let width = rect.width * min(drawn, 1)
+        var x = rect.midX - (rect.width / 2 / Self.cell).rounded(.down) * Self.cell
+        while x <= rect.maxX {
+            path.move(to: CGPoint(x: x, y: rect.minY))
+            path.addLine(to: CGPoint(x: x, y: rect.minY + height))
+            x += Self.cell
+        }
+        var y = rect.minY + Self.cell / 2
+        while y <= rect.maxY {
+            path.move(to: CGPoint(x: rect.minX, y: y))
+            path.addLine(to: CGPoint(x: rect.minX + width, y: y))
+            y += Self.cell
+        }
+        return path
+    }
+}
+
+extension View {
+    /// Puts a form on the app's page in place of iOS's grey one.
+    func formPage() -> some View {
+        scrollContentBackground(.hidden)
+            .background(AppBackground(grouped: true))
     }
 }
 
@@ -119,7 +177,8 @@ struct PanelCard<Content: View>: View {
     }
 }
 
-/// What a card is made of: a step up from the page, and a hairline edge.
+/// What a card is made of: white over the page's grid, a hairline edge and a
+/// soft shadow.
 private struct CardSurface<S: InsettableShape>: ViewModifier {
     var shape: S
     /// False takes the surface away without changing the view, for one that
@@ -128,7 +187,10 @@ private struct CardSurface<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(shape.fill(Theme.card.opacity(shown ? 1 : 0)))
+            .background {
+                shape.fill(Theme.card.opacity(shown ? 1 : 0))
+                    .shadow(color: Theme.ink.opacity(shown ? 0.06 : 0), radius: 12, x: 0, y: 4)
+            }
             .overlay(shape.strokeBorder(Theme.hairline.opacity(shown ? 1 : 0), lineWidth: 1))
     }
 }
@@ -182,7 +244,7 @@ struct PopupCard<Content: View>: View {
         .frame(maxWidth: 460)
         .background(shape.fill(isTile ? Color.clear : Theme.raised))
         .overlay(shape.strokeBorder(Theme.hairline, lineWidth: 1))
-        .shadow(color: .black.opacity(isTile ? 0 : 0.5), radius: 24, x: 0, y: 12)
+        .shadow(color: Theme.ink.opacity(isTile ? 0 : 0.18), radius: 24, x: 0, y: 12)
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape, requestClose)
         .alert(L("Closing this popup will end the process. Are you sure?"),
@@ -260,7 +322,7 @@ struct PopupGroupCard<Content: View>: View {
         .frame(maxWidth: 460)
         .background(shape.fill(Theme.raised).opacity(isGrouped ? 1 : 0))
         .overlay(shape.strokeBorder(Theme.hairline.opacity(isGrouped ? 1 : 0), lineWidth: 1))
-        .shadow(color: .black.opacity(isGrouped ? 0.5 : 0), radius: 24, x: 0, y: 12)
+        .shadow(color: Theme.ink.opacity(isGrouped ? 0.18 : 0), radius: 24, x: 0, y: 12)
         .accessibilityElement(children: .contain)
         .accessibilityAction(.escape, requestClose)
         .alert(L("Closing this popup will end the process. Are you sure?"),
@@ -351,7 +413,7 @@ extension EnvironmentValues {
 }
 
 /// Lays popups over this view, one above the other and centred as a group:
-/// what's behind darkens and blurs a little, and takes no taps. Closing one
+/// what's behind dims and blurs a little, and takes no taps. Closing one
 /// lets the rest glide back to the centre. Applied once, by `RootView`, so the
 /// tab bar goes under too.
 private struct PopupStack<Item: Identifiable & Equatable, Card: View>: ViewModifier {
@@ -408,17 +470,14 @@ private struct PopupStack<Item: Identifiable & Equatable, Card: View>: ViewModif
         .accessibilityAddTraits(.isModal)
     }
 
-    /// A thinned-out material under a dark wash: the app stays recognisable
+    /// A thinned-out material under a wash of ink: the app stays recognisable
     /// behind, blurred a little and dimmed until the last popup closes. A
     /// material rather than `.blur` on the content, which would clip at the
-    /// safe area and leave the status bar strip unblurred. The material is
-    /// kept dark so in light mode it doesn't frost the app white and undo the
-    /// dimming.
+    /// safe area and leave the status bar strip unblurred.
     private var backdrop: some View {
         ZStack {
             Rectangle().fill(.ultraThinMaterial).opacity(0.7)
-                .environment(\.colorScheme, .dark)
-            Color.black.opacity(0.5)
+            Theme.ink.opacity(0.28)
         }
         .ignoresSafeArea()
         .contentShape(Rectangle())
@@ -709,15 +768,15 @@ struct BrandHeader<Accessory: View>: View {
         if let image {
             LogoArt(image)
                 .clipShape(tile)
-                // The art's dark tile would melt into the page without it.
+                // The art's white tile would melt into the page without it.
                 .overlay(tile.strokeBorder(Theme.hairline, lineWidth: 1))
         } else {
             ZStack {
-                tile.fill(Theme.shade)
+                tile.fill(Theme.tint)
                 tile.strokeBorder(Theme.hairline, lineWidth: 1)
                 Image(systemName: icon)
                     .font(.system(size: glyphSide * 32 / 72))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.accent)
             }
         }
     }
@@ -865,6 +924,7 @@ extension AnyTransition {
 /// disturbing the ones shown.
 private struct CascadeItem: ViewModifier {
     let index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
 
     /// 50 ms apart, and nothing past the sixth waits longer than the sixth.
@@ -873,7 +933,7 @@ private struct CascadeItem: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : 8)
+            .offset(y: shown || reduceMotion ? 0 : 8)
             .onAppear {
                 withAnimation(.smooth(duration: 0.4).delay(delay)) {
                     shown = true
@@ -884,6 +944,39 @@ private struct CascadeItem: ViewModifier {
 }
 
 extension View {
+    /// An icon that opens into a page or a sheet, which grows out of it
+    /// (`zoomDestination`). iOS turns that into a fade with Reduce Motion on.
+    @ViewBuilder
+    func zoomSource(_ id: String, in namespace: Namespace.ID, cornerRadius: CGFloat) -> some View {
+        if #available(iOS 18.0, *) {
+            matchedTransitionSource(id: id, in: namespace) {
+                $0.clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            }
+        } else {
+            self
+        }
+    }
+
+    /// The page that grows out of the icon with the same `id`.
+    @ViewBuilder
+    func zoomDestination(_ id: String, in namespace: Namespace.ID) -> some View {
+        if #available(iOS 18.0, *) {
+            navigationTransition(.zoom(sourceID: id, in: namespace))
+        } else {
+            self
+        }
+    }
+
+    /// The same for a sheet, which grows from an icon only since iOS 26.
+    @ViewBuilder
+    func zoomSheet(_ id: String, in namespace: Namespace.ID) -> some View {
+        if #available(iOS 26.0, *) {
+            navigationTransition(.zoom(sourceID: id, in: namespace))
+        } else {
+            self
+        }
+    }
+
     /// Give an object its place in the entrance cascade (0 appears first).
     func cascadeItem(_ index: Int) -> some View { modifier(CascadeItem(index: index)) }
 }

@@ -198,6 +198,7 @@ struct CertificateImportSheet: View {
                     }
                 }
             }
+            .formPage()
             .navigationTitle(L("Import Certificate"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

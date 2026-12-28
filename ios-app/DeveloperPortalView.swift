@@ -10,7 +10,6 @@ struct DeveloperPortalView: View {
     @ObservedObject var certManager: CertManager
     @ObservedObject var entitlementsManager: EntitlementsManager
 
-    @State private var showSettings = false
 
     var body: some View {
         ScrollView {
@@ -25,8 +24,6 @@ struct DeveloperPortalView: View {
             .animation(.smooth(duration: 0.3), value: manager.doing)
         }
         .background(AppBackground())
-        .toolbar { settingsToolbarItem(isPresented: $showSettings) }
-        .sheet(isPresented: $showSettings) { SettingsView() }
         .onAppear { manager.autoLoad() }
     }
 
@@ -543,6 +540,7 @@ private struct PortalAddSheet: View {
                     Text(isValid || draft.identifier.isEmpty ? hint : problem)
                 }
             }
+            .formPage()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

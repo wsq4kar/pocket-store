@@ -106,7 +106,7 @@ enum EngineError: LocalizedError {
         case .appLimit:
             return L("This iPhone already has three apps signed with a free Apple ID, the most iOS allows, counting expired ones. Delete one of them, then try again.")
         case .certExists:
-            return L("Apple won't issue a signing certificate for this Apple ID: it reports that one already exists, or that a request for one is still pending (error 7460). SideInstaller couldn't reuse the certificate that's already there, so it stopped instead of replacing it. See the steps above.")
+            return L("This Apple ID already has a signing certificate, and its key isn't on this iPhone (error 7460). Nothing was revoked. Replace it above, or under Settings › Certificates.")
         case let .deviceRegistration(udid, raw):
             let tail = udid.isEmpty ? "" : L(" (UDID %@)", udid)
             return L("Couldn't register this iPhone%@ with your Apple ID's developer team, so Apple won't issue a provisioning profile. %@ — see the steps above.",
@@ -443,10 +443,11 @@ final class Engine {
         fileExistsNonEmpty(pairingFilePath ?? PairingController.pairingFilePath())
     }
 
-    /// This iPhone's iOS version, e.g. "18.5".
+    /// This iPhone's iOS version, e.g. "18.5" or "18.5.1".
     var osVersionText: String {
         let v = ProcessInfo.processInfo.operatingSystemVersion
-        return "\(v.majorVersion).\(v.minorVersion)"
+        let version = "\(v.majorVersion).\(v.minorVersion)"
+        return v.patchVersion > 0 ? version + ".\(v.patchVersion)" : version
     }
 
     /// Filename of the imported pairing file, if the one on disk was imported.
@@ -495,8 +496,16 @@ final class Engine {
     /// The current contextual instruction card (nil = none).
     var guide: Guide?
 
-    /// True when signing stopped on error 7460; offers revoke-and-retry.
+    /// True when signing stopped on error 7460; offers to replace the
+    /// certificate that's in the way.
     var certConflict: Bool = false
+
+    /// What error 7460 stopped, to go on with once that certificate is gone.
+    private enum CertConflictStop {
+        case install(InstallSource, ipa: String?)
+        case renewal
+    }
+    @ObservationIgnored private var certConflictStop: CertConflictStop?
 
     /// True while the one-click pipeline is running.
     var isRunning: Bool = false
@@ -652,6 +661,9 @@ final class Engine {
     private(set) var runIdentity: SigningFiles?
     /// The same for a refresh, read by `prepareRefresh`.
     @ObservationIgnored private var refreshIdentity: SigningFiles?
+    /// True when the last `prepareRefresh` got as far as the Apple ID sign-in
+    /// and that failed.
+    @ObservationIgnored private(set) var refreshStoppedAtSignIn = false
 
     /// True when Install signs with an imported certificate: the one the run
     /// going now started with, or, between runs, the one picked in Settings.
@@ -1479,6 +1491,8 @@ final class Engine {
         let oldCopy = selfResignArrival.map(Popup.oldCopy)
         var shown: [Popup] = [oldCopy, link, order].compactMap { $0 }
         if finished {
+            // A renewal's: an install that finished had none.
+            if certConflict { shown.append(.certConflict) }
             // Not the run's own error, as it had none: why the next one can't
             // start, or what an import since ran into.
             if let lastError { shown.append(.error(lastError, stoppedRun: false)) }
@@ -1953,6 +1967,7 @@ final class Engine {
                 if forgottenSignIns != began { freeSignSession() }
                 try checkAppleIDUnchanged(since: began)
                 hasAppleSession = true
+                AutoRenewal.shared.signedIn()
                 anisetteSignedIn(ani)
                 AccountStore.shared.signedIn(id, withTeam: Self.teamID(inSummary: summary))
                 signInStatus = "signed in (\(summary))"
@@ -2967,8 +2982,8 @@ final class Engine {
             // User-fixable failures get an explanatory card. A certificate that
             // already exists offers revoke-and-retry, never revoked automatically.
             if case EngineError.certExists = error {
-                setGuide(Guides.certExists(sideStoreCertificate: canUseSideStoreCertificate))
                 sideStoreSentNoCertificate = false
+                certConflictStop = .install(installSource, ipa: customIPAName)
                 certConflict = true
             }
             if case let EngineError.deviceRegistration(udid, raw) = error {
@@ -5013,6 +5028,7 @@ final class Engine {
     /// (which provides the UDID for signing), and signs in.
     @MainActor
     func prepareRefresh() async throws {
+        refreshStoppedAtSignIn = false
         guard osSupported else {
             throw EngineError.message(L("iOS %@ isn't supported — SideInstaller needs iOS %@ or later.",
                                         osVersionText, Engine.minimumTunnelOSText))
@@ -5031,7 +5047,12 @@ final class Engine {
         }
         try await ensurePairingConnection()
         try await MobileDataMode.shared.requireInternet(.signIn)
-        try await signIn(updatingChecklist: false, purpose: .refresh)
+        do {
+            try await signIn(updatingChecklist: false, purpose: .refresh)
+        } catch {
+            refreshStoppedAtSignIn = true
+            throw error
+        }
     }
 
     /// Refreshes one app. With Refresh with profiles only on, and `installed`
@@ -5046,9 +5067,14 @@ final class Engine {
     /// build with its bundle ID would replace it: a new profile is all it gets,
     /// whatever the setting. This app itself is the exception: whatever
     /// installed it first, a copy of its own bundle stands in for the IPA.
+    ///
+    /// Without `allowsReinstall` a new profile is all any app gets, this one
+    /// included: nothing is signed or installed, so no certificate is asked
+    /// for either. For a renewal nobody is watching (`AutoRenewal`).
     @MainActor
     func refreshInstalledApp(named name: String, bundleID: String, ipaPath: String?,
-                             installed: SideloadedAppStatus? = nil) async throws {
+                             installed: SideloadedAppStatus? = nil,
+                             allowsReinstall: Bool = true) async throws {
         let identity = refreshIdentity
         guard identity != nil || hasAppleSession else { throw EngineError.message(L("Not signed in.")) }
         let udid = deviceUDID ?? ""
@@ -5057,7 +5083,7 @@ final class Engine {
         let path = pairingFilePath ?? PairingController.pairingFilePath()
         // The app before this one may have needed Airplane Mode again.
         if identity == nil { try await MobileDataMode.shared.requireInternet(.signing) }
-        if identity == nil, profileOnlyRefresh || ipaPath == nil, let installed {
+        if identity == nil, profileOnlyRefresh || ipaPath == nil || !allowsReinstall, let installed {
             switch try await refreshProfileOnly(installed, named: name, ipaPath: ipaPath, udid: udid,
                                                 pairingFilePath: path) {
             case .refreshed:
@@ -5074,6 +5100,9 @@ final class Engine {
                 // The device link may have needed Airplane Mode.
                 if usedDeviceLink { try await MobileDataMode.shared.requireInternet(.signing) }
             }
+        }
+        guard allowsReinstall else {
+            throw EngineError.message(L("%@ has to be installed again this time. Open Pocket Store and tap Renew all.", name))
         }
         var ownCopy: URL?
         if ipaPath == nil, identity == nil {
@@ -5104,9 +5133,10 @@ final class Engine {
                 }
             }
         } catch EngineError.certExists {
-            // Don't set `certConflict`: its retry button starts a full install
-            // from the Install tab. Point to the Certificates page instead.
-            throw EngineError.message(L("Apple won't issue a signing certificate for this Apple ID: it reports that one already exists (error 7460). Under Tools › Certificates, use SideStore's certificate or revoke that one, then refresh again."))
+            sideStoreSentNoCertificate = false
+            certConflictStop = .renewal
+            certConflict = true
+            throw EngineError.message(L("The signing certificate belongs to another program (error 7460). Replace it under Settings › Certificates, then renew again."))
         }
         defer { Self.discardUnpackedApp(at: signed) }
         installProgress = 0
@@ -5147,6 +5177,55 @@ final class Engine {
         return try await Task.detached(priority: .userInitiated) {
             try SelfResign.copyOfThisApp(renaming: bundleID, to: base)
         }.value
+    }
+
+    // MARK: Replacing the certificate in the way (error 7460)
+
+    /// Throws unless this copy can be signed again in place, with the Apple ID
+    /// signed in to now. Asked before the certificate it runs on is revoked,
+    /// when there's still a way back. Call after `prepareRefresh`.
+    @MainActor
+    func checkOwnCopyCanBeSigned() throws {
+        guard !Self.runsInLiveContainer, refreshIdentity == nil,
+              let own = Bundle.main.bundleIdentifier, let team = refreshTeamID,
+              SelfResign.unsignedBundleID(of: own, team: team) != nil else {
+            throw EngineError.message(L("Pocket Store can't sign itself again with this Apple ID, so nothing was revoked. Install it again from the computer with this Apple ID."))
+        }
+    }
+
+    /// Goes on with what error 7460 stopped, now that the certificate in the
+    /// way is gone: that very install, or the renewals that failed. An install
+    /// whose app has since been swapped for another is left alone.
+    @MainActor
+    func resumeAfterCertConflict() {
+        certConflict = false
+        let stopped = certConflictStop
+        certConflictStop = nil
+        switch stopped {
+        case .install(let source, ipa: let ipa)? where source == installSource && ipa == customIPAName:
+            log("Retrying the install after replacing the certificate.")
+            runOneClick()
+        case .renewal?:
+            SideloadedAppsManager.shared.retryFailed()
+        default:
+            lastError = nil
+        }
+    }
+
+    /// At launch: says what's left to do in a copy that was signed again, or
+    /// offers to sign this one, if it still has the revoked signature.
+    @MainActor
+    func continueOwnCopyRecovery() {
+        switch SelfResign.recovery {
+        case .none:
+            break
+        case .needsSigning:
+            certConflict = true
+        case .done:
+            UserDefaults.standard.removeObject(forKey: SelfResign.revokedSerialKey)
+            log("Pocket Store runs on its new signature.")
+            showGuide(Guides.certificateReplaced)
+        }
     }
 
     // MARK: Refreshing with a profile only
@@ -6173,22 +6252,17 @@ enum Guides {
 
     private static let idevicePairURL = "https://github.com/jkcoxson/idevice_pair/releases/latest"
 
-    /// Shown when Apple refuses a certificate because one exists (error 7460).
-    /// When SideStore's certificate can be had, using it comes first.
-    static func certExists(sideStoreCertificate: Bool) -> Guide {
+    /// The first launch after this app replaced the certificate it was signed
+    /// with (error 7460): the other apps on that one still have to follow.
+    static var certificateReplaced: Guide {
         Guide(
-            title: L("A signing certificate already exists"),
-            systemImage: "exclamationmark.shield",
+            title: L("Pocket Store is signed again"),
+            systemImage: "checkmark.seal",
             steps: [
-                L("Apple returned error 7460: this Apple ID already has an iOS development certificate, or a request for one is still pending."),
-                L("SideInstaller couldn't reuse it. That happens when the certificate was issued somewhere else — AltStore, SideStore, Sideloadly or Xcode on another device — so the private key it needs isn't on this iPhone."),
-                sideStoreCertificate
-                    ? L("If you're signed in to SideStore with this Apple ID, tap “Use SideStore's certificate” above: SideInstaller signs with that one too, and nothing is revoked.")
-                    : nil,
-                L("Use “Revoke and retry” above, or open Certificates in the Tools tab, tap “Load certificates”, and revoke it there."),
-                L("Revoking is permanent: every app already signed with that certificate stops launching, on every device."),
-                L("Alternatively, sign in with a different (or spare) Apple ID above, then tap Install again."),
-            ].compactMap { $0 },
+                L("Tap Renew all on the Apps tab. Apps signed with the old certificate don't open until they're signed again."),
+                L("An app that can't be renewed has to be installed again, from a source or its .ipa. It keeps its data."),
+                L("Then repeat what stopped with error 7460."),
+            ],
             actionLabel: nil, actionURLString: nil)
     }
 

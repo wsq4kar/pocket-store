@@ -68,7 +68,7 @@ struct CustomizeView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .background(AppBackground())
+            .background(AppBackground(grouped: true))
             .navigationTitle(L("Customize"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -182,7 +182,7 @@ struct CustomizeView: View {
             .padding(.horizontal, 20)
             .padding(.top, 8)
             .padding(.bottom, 4)
-            .background(Theme.page.opacity(0.92).ignoresSafeArea())
+            .background(Theme.formPage.opacity(0.92).ignoresSafeArea())
         }
     }
 
@@ -495,8 +495,7 @@ private struct ValueEditor: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(AppBackground())
+        .formPage()
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -592,8 +591,7 @@ private struct BundleItemsPage: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(AppBackground())
+        .formPage()
         .navigationTitle(L("Frameworks & PlugIns"))
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -645,8 +643,7 @@ private struct DylibsPage: View {
                 Text(L("Hidden"))
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(AppBackground())
+        .formPage()
         .navigationTitle(L("Existing dylibs"))
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -716,8 +713,7 @@ private struct PropertiesPage: View {
                 Text(L("Off keeps the look from before iOS 26. On makes the app report the iOS 26 SDK, so iOS draws it with Liquid Glass; not every app copes."))
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(AppBackground())
+        .formPage()
         .navigationTitle(L("Properties"))
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -788,8 +784,7 @@ private struct TweaksPage: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(AppBackground())
+        .formPage()
         .navigationTitle(L("Tweaks"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -937,8 +932,7 @@ private struct EntitlementsPage: View {
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(AppBackground())
+        .formPage()
         .navigationTitle(L("Entitlements"))
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showImporter) {

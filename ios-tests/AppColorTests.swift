@@ -4,9 +4,8 @@ import Testing
 import UIKit
 @testable import SideInstaller
 
-/// Settings' main and secondary colours: reading a hex code, the shades and
-/// surfaces drawn from them, and recolouring the logo tiles without touching
-/// their black.
+/// Settings' colour: reading a hex code, the shades drawn from it for the white
+/// pages and for Live Activities, and turning the logo tiles light.
 @Suite("App color")
 @MainActor
 struct AppColorTests {
@@ -52,54 +51,37 @@ struct AppColorTests {
         #expect(palette.wash.contrast(with: .page) <= 2.2)
     }
 
-    @Test("Blue keeps the app's own navy surfaces")
-    func standardSurfaces() {
-        let surfaces = SurfacePalette(.standardAccent)
-        #expect(surfaces == .standard)
-        #expect(surfaces.card.hexDigits == "0D1524")
-        #expect(surfaces.raised.hexDigits == "141E31")
-        #expect(surfaces.ice.hexDigits == "B9D3F9")
-        #expect(surfaces.muted.hexDigits == "7F8DA5")
+    /// Everything the app draws on: its pages and cards, and a form's page.
+    private nonisolated static let lightSurfaces = [RGBColor.white, .formPage]
+
+    @Test("Every colour's shades can be read on the white pages", arguments: all)
+    func lightContrast(color: RGBColor) {
+        let palette = LightPalette(color)
+        for surface in Self.lightSurfaces {
+            #expect(palette.accent.contrast(with: surface) >= 4.5)
+        }
+        #expect(palette.fill.contrast(with: .white) >= 1.8)
+        #expect(palette.onFill.contrast(with: palette.fill) >= 3)
+        // Text over the faint patterns still reads.
+        #expect(RGBColor.ink.contrast(with: palette.tint) >= 7)
     }
 
-    @Test("Every secondary colour's surfaces are as dark as the navy, under any main colour", arguments: all)
-    func surfaces(secondary: RGBColor) {
-        let surfaces = SurfacePalette(secondary)
-        let own = SurfacePalette.standard
-        for (tone, model) in [(surfaces.card, own.card), (surfaces.raised, own.raised), (surfaces.muted, own.muted)] {
-            #expect(tone.luminance <= model.luminance)
-            #expect(tone.contrast(with: model) < 1.02)
-        }
-        // Drawn faintly, under no text. A violet runs out of brightness before
-        // it's as pale as the navy's.
-        #expect(surfaces.ice.luminance <= own.ice.luminance)
-        #expect(surfaces.ice.contrast(with: own.ice) < 1.2)
-        // A popup is still a step above a card, and a card above the page.
-        #expect(surfaces.raised.luminance > surfaces.card.luminance)
-        #expect(surfaces.card.luminance > RGBColor.page.luminance)
-        #expect(surfaces.muted.contrast(with: surfaces.raised) >= 4.5)
-        for main in Self.all {
-            let palette = AccentPalette(main)
-            #expect(palette.accent.contrast(with: surfaces.raised) >= 4.5)
-            #expect(palette.accent.contrast(with: surfaces.card) >= 4.5)
-            #expect(palette.fill.contrast(with: surfaces.card) >= 2)
+    @Test("The text colours read on every light surface")
+    func ink() {
+        for surface in Self.lightSurfaces {
+            #expect(RGBColor.ink.contrast(with: surface) >= 12)
+            #expect(RGBColor.inkMuted.contrast(with: surface) >= 4.5)
         }
     }
 
-    @Test("A secondary colour's surfaces take its hue, and a grey's have none")
-    func surfaceHues() {
-        let red = SurfacePalette(RGBColor(219, 43, 51)).card
-        #expect(red.red > red.green && red.red > red.blue)
-        let green = SurfacePalette(RGBColor(17, 138, 65)).card
-        #expect(green.green > green.red && green.green > green.blue)
-        for grey in [RGBColor.black, .white, RGBColor(128, 128, 128)] {
-            #expect(SurfacePalette(grey).card.saturation == 0)
-            #expect(SurfacePalette(grey).muted.saturation == 0)
-        }
-        #expect(Set(AccentPreset.allCases.map { SurfacePalette($0.color).card }).count == AccentPreset.allCases.count)
+    @Test("Blue fills the buttons exactly as it is, under white text")
+    func standardLight() {
+        let palette = LightPalette(.standardAccent)
+        #expect(palette.fill == .standardAccent)
+        #expect(palette.onFill == .white)
     }
 
-    @Test("A preset fills the buttons exactly as it is")
+    @Test("A preset fills a Live Activity exactly as it is")
     func presetsAreExact() {
         for preset in AccentPreset.allCases {
             #expect(AccentPalette(preset.color).fill == preset.color)
@@ -107,7 +89,7 @@ struct AppColorTests {
         #expect(Set(AccentPreset.allCases.map(\.color)).count == AccentPreset.allCases.count)
     }
 
-    @Test("The picked colours are kept, and the app's own stores nothing")
+    @Test("The picked colour is kept, and the app's own stores nothing")
     func storage() throws {
         let suite = "AppColorTests"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -117,59 +99,38 @@ struct AppColorTests {
         let appColor = AppColor(defaults: defaults)
         #expect(appColor.color == .standardAccent)
         appColor.choose(RGBColor(219, 43, 51))
-        #expect(appColor.palette == AccentPalette(RGBColor(219, 43, 51)))
+        #expect(appColor.palette == LightPalette(RGBColor(219, 43, 51)))
         #expect(AppColor(defaults: defaults).color == RGBColor(219, 43, 51))
         appColor.choose(.standardAccent)
         #expect(defaults.string(forKey: AppColor.defaultsKey) == nil)
 
-        // The secondary colour is kept apart from the main one.
-        appColor.chooseSecondary(RGBColor(17, 138, 65))
-        #expect(appColor.color == .standardAccent)
-        #expect(appColor.surfaces == SurfacePalette(RGBColor(17, 138, 65)))
-        #expect(AppColor(defaults: defaults).secondary == RGBColor(17, 138, 65))
-        #expect(AppColor(defaults: defaults).color == .standardAccent)
-        appColor.chooseSecondary(.standardAccent)
-        #expect(defaults.string(forKey: AppColor.secondaryDefaultsKey) == nil)
-
         defaults.set("not a color", forKey: AppColor.defaultsKey)
-        defaults.set("12", forKey: AppColor.secondaryDefaultsKey)
         #expect(AppColor(defaults: defaults).color == .standardAccent)
-        #expect(AppColor(defaults: defaults).secondary == .standardAccent)
     }
 
-    @Test("Recolouring moves the navy, and leaves black and white alone")
-    func recolouring() throws {
-        let shade = AccentPalette(RGBColor(219, 43, 51)).shade
+    @Test("A tile's near-black turns white, its glyph and pattern take their colours")
+    func lightTile() throws {
+        let palette = LightPalette(RGBColor(219, 43, 51))
         let pixels: [RGBColor] = [.page, .black, .white, .artNavy, RGBColor.page.mixed(with: .white, by: 0.5)]
-        let result = try #require(LogoTiles.recoloured(image(pixels), shade: shade)).pixels()
-        #expect(result[0] == .page)
-        #expect(result[1] == .black)
-        #expect(result[2] == .white)
-        #expect(result[3] == shade)
-        #expect(isClose(result[4], pixels[4]))
+        let result = try #require(LogoTiles.light(image(pixels), glyph: palette.fill, pattern: palette.tint)).pixels()
+        #expect(isClose(result[0], .white))
+        #expect(isClose(result[1], .white))
+        #expect(isClose(result[2], palette.fill))
+        #expect(isClose(result[3], palette.tint))
+        #expect(isClose(result[4], RGBColor.white.mixed(with: palette.fill, by: 0.5)))
     }
 
-    @Test("Every tile of the app's own is there, and changes", arguments: LogoTiles.own.sorted())
+    @Test("Every tile of the app's own is there, and turns light", arguments: LogoTiles.own.sorted())
     func tiles(name: String) throws {
-        let art = try #require(UIImage(named: name)?.cgImage)
-        let red = AccentPalette(RGBColor(219, 43, 51)).shade
-        let recoloured = try #require(LogoTiles.recoloured(name, shade: red)?.cgImage)
-        let (before, after) = (try art.pixels(), try recoloured.pixels())
-        #expect(before.count == after.count)
-        #expect(before != after)
-        // Whatever was black or white still is.
-        for (old, new) in zip(before, after) where old == .page || old == .black || old == .white {
-            #expect(new == old)
-            if new != old { break }
-        }
-        // No pixel is left the old navy.
-        #expect(!after.contains(.artNavy))
+        let light = try #require(LogoTiles.light(name, palette: LightPalette(.standardAccent))?.cgImage).pixels()
+        #expect(!light.contains(.page))
+        #expect(!light.contains(.artNavy))
+        #expect(light.contains(.white))
     }
 
-    @Test("Another app's icon, and the app's own blue, stay as they are")
+    @Test("Another app's icon stays as it is")
     func untouched() {
-        #expect(LogoTiles.recoloured("SideStoreLogo", shade: RGBColor(131, 26, 31)) == nil)
-        #expect(LogoTiles.recoloured("AppLogo", shade: .artNavy) == nil)
+        #expect(LogoTiles.light("SideStoreLogo", palette: LightPalette(.standardAccent)) == nil)
     }
 
     @Test("A Live Activity from before the colour was picked still reads")

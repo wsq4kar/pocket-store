@@ -326,6 +326,7 @@ struct TeamSheet: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .formPage()
             .navigationTitle(L("Which Team?"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -47,6 +47,7 @@ struct ReportProblemView: View {
                 crashSection
                 sendSection(report)
             }
+            .formPage()
             .navigationTitle(L("Report a problem"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

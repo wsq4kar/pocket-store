@@ -106,7 +106,13 @@ struct HomeView: View {
     @State private var afterSheet: (() -> Void)?
     /// The source's app whose page is open.
     @State private var opened: SourceListing?
+    /// The tile the open page or sheet grew out of.
+    @State private var openedFrom = ""
     @State private var showImporter = false
+    /// The app an install has just put here, for the bar to say so a moment.
+    @State private var justInstalled: String?
+    @Namespace private var icons
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // Read so the days are counted again when the app comes back.
@@ -116,6 +122,8 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
+                    SystemVersionLabel(version: engine.osVersionText)
+                        .padding(.bottom, -8)
                     RenewalCard(manager: manager, records: mine)
                     if engine.showsConnectionNote {
                         PanelCard { ConnectionNote() }
@@ -143,23 +151,34 @@ struct HomeView: View {
             }
             .navigationTitle(L("Apps"))
             .toolbar { ToolbarItem(placement: .topBarTrailing) { addMenu } }
-            .navigationDestination(item: $opened) { SourceAppView(listing: $0, manager: sources) }
+            .navigationDestination(item: $opened) {
+                SourceAppView(listing: $0, manager: sources)
+                    .zoomDestination(openedFrom, in: icons)
+            }
             .safeAreaInset(edge: .bottom) {
                 if isInstalling {
                     InstallBar()
                         .padding(.horizontal, 16)
                         .padding(.bottom, 8)
-                        .transition(.opacity)
+                        .transition(barTransition)
+                } else if let justInstalled {
+                    InstalledBar(name: justInstalled)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 8)
+                        .transition(barTransition)
                 }
             }
-            .animation(.smooth(duration: 0.3), value: isInstalling)
+            .animation(.snappy(duration: 0.35), value: isInstalling)
+            .animation(.snappy(duration: 0.35), value: justInstalled)
+            .sensoryFeedback(.success, trigger: justInstalled) { _, name in name != nil }
         }
         .sheet(item: $selected, onDismiss: runAfterSheet) { tile in
             InstalledAppSheet(tile: tile, ipa: ipa(of: tile),
                               canRenew: canRenew(tile), isBusy: isBusy,
                               onRenew: { close { manager.renew(bundleID: tile.record?.bundleID) } },
                               onUpdate: { close { install(tile) } },
-                              onDetails: { close { opened = tile.listing } })
+                              onDetails: { close { open(tile) } })
+                .zoomSheet(tile.id, in: icons)
         }
         .sheet(isPresented: $showImporter) {
             FileImporterRepresentableView(allowedContentTypes: [.ipa]) { urls in
@@ -184,7 +203,10 @@ struct HomeView: View {
         .onChange(of: engine.isRunning) { _, running in
             guard !running else { return }
             sources.installEnded()
-            if engine.finished { manager.load(quiet: true) }
+            if engine.finished {
+                manager.load(quiet: true)
+                celebrate()
+            }
         }
         .onChange(of: engine.lastError) { _, error in
             if error != nil { sources.installEnded() }
@@ -236,7 +258,7 @@ struct HomeView: View {
     private func install(_ tile: HomeGrid.Tile) {
         guard let listing = tile.listing, !isInstalling, !manager.isRefreshing else { return }
         guard listing.app.latest?.runsHere == true else {
-            opened = listing
+            open(tile)
             return
         }
         // Said before the download, which would be for nothing.
@@ -246,6 +268,21 @@ struct HomeView: View {
             return
         }
         sources.installLatest(listing)
+    }
+
+    /// Opens the page of the source's app a tile is.
+    private func open(_ tile: HomeGrid.Tile) {
+        openedFrom = tile.id
+        opened = tile.listing
+    }
+
+    /// Says for a moment that the install is done.
+    private func celebrate() {
+        justInstalled = engine.signedDisplayName ?? L("your app")
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            justInstalled = nil
+        }
     }
 
     /// Closes the installed app's sheet, then does `action`.
@@ -261,6 +298,12 @@ struct HomeView: View {
     }
 
     // MARK: Pieces
+
+    /// How the bar at the foot comes and goes.
+    private var barTransition: AnyTransition {
+        guard !reduceMotion else { return AnyTransition.opacity }
+        return AnyTransition.move(edge: .bottom).combined(with: AnyTransition.opacity)
+    }
 
     private var addMenu: some View {
         Menu {
@@ -286,12 +329,14 @@ struct HomeView: View {
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             LazyVGrid(columns: Self.columns, spacing: 20) {
-                ForEach(tiles) { tile in
+                ForEach(Array(tiles.enumerated()), id: \.element.id) { index, tile in
                     Button { tap(tile) } label: {
-                        HomeTileView(tile: tile, ipa: ipa(of: tile), activity: activity(of: tile))
+                        HomeTileView(tile: tile, ipa: ipa(of: tile), activity: activity(of: tile),
+                                     icons: icons)
                     }
                     .buttonStyle(HomeTileStyle(), sound: .tap)
                     .contextMenu { menu(for: tile) }
+                    .modifier(TileEntrance(index: index))
                 }
             }
         }
@@ -305,14 +350,14 @@ struct HomeView: View {
             }
             .disabled(isBusy)
         }
-        if let listing = tile.listing {
+        if tile.listing != nil {
             if tile.hasUpdate || !tile.isInstalled, tile.runsHere {
                 Button { install(tile) } label: {
                     Label(tile.isInstalled ? L("Update") : L("Install"), systemImage: "arrow.down.circle")
                 }
                 .disabled(isBusy)
             }
-            Button { opened = listing } label: {
+            Button { open(tile) } label: {
                 Label(L("Details"), systemImage: "info.circle")
             }
         }
@@ -350,6 +395,19 @@ struct HomeView: View {
     }
 }
 
+/// The iOS this iPhone runs, under the screen's title.
+private struct SystemVersionLabel: View {
+    let version: String
+
+    var body: some View {
+        (Text(verbatim: "iOS ").foregroundStyle(Theme.ink)
+            + Text(verbatim: version).foregroundStyle(Theme.accent))
+            .font(.title3.weight(.semibold))
+            .monospacedDigit()
+            .accessibilityElement(children: .combine)
+    }
+}
+
 // MARK: - Renewal
 
 /// How long the apps have left, the button that renews them all, and how the
@@ -360,36 +418,85 @@ private struct RenewalCard: View {
     @ObservedObject var manager: SideloadedAppsManager
     let records: [RenewalRecord]
 
+    /// True for a moment after every app was renewed.
+    @State private var succeeded = false
+
     private var state: RenewalState { RenewalState.of(records) }
 
     var body: some View {
         PanelCard {
             VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .font(.title.weight(.semibold))
-                        .foregroundStyle(tint)
-                        .contentTransition(.numericText())
-                    Text(detail)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 16) {
+                    RenewalRing(phase: phase)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title)
+                            .font(.headline)
+                            .foregroundStyle(tint)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(detail)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .contentTransition(.opacity)
                 }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken)
                 action
                 if !manager.isRefreshing { failures }
             }
             .animation(.smooth(duration: 0.3), value: manager.isRefreshing)
             .animation(.smooth(duration: 0.3), value: manager.isWorking)
+            .animation(.smooth(duration: 0.3), value: succeeded)
+        }
+        .onChange(of: manager.isRefreshing) { was, isRefreshing in
+            guard was, !isRefreshing, !manager.jobs.isEmpty,
+                  manager.jobs.allSatisfy({ $0.state == .done }) else { return }
+            succeeded = true
+            Task {
+                try? await Task.sleep(for: .seconds(2.5))
+                succeeded = false
+            }
+        }
+        .sensoryFeedback(.success, trigger: succeeded) { _, now in now }
+        .sensoryFeedback(.error, trigger: manager.isRefreshing) { was, now in
+            was && !now && manager.jobs.contains { reason(of: $0) != nil }
+        }
+    }
+
+    /// What the ring shows.
+    private var phase: RenewalRing.Phase {
+        if manager.isRefreshing {
+            let done = manager.jobs.filter { $0.state != .pending && $0.state != .working }.count
+            let current = min(max(engine.installProgress, 0), 1)
+            let total = Double(max(manager.jobs.count, 1))
+            // The last app's progress is still there as the next one starts.
+            let partial = current < 1 ? current : 0
+            return .renewing(min((Double(done) + partial) / total, 1))
+        }
+        if succeeded { return .done }
+        switch state {
+        case .nothing:           return .empty
+        case .expired:           return .expired
+        case .days(let days, _): return .days(days)
         }
     }
 
     private var title: String {
+        if manager.isRefreshing { return L("Renewing") }
+        if succeeded { return L("Renewed") }
         switch state {
         case .nothing:            return L("Nothing to renew yet")
         case .expired(let count): return DaysLeft.expired(count)
-        case .days(let days, _):  return DaysLeft.text(days)
+        case .days(let days, _):  return days <= 2 ? L("Time to renew") : L("Your apps are fine")
         }
+    }
+
+    private var spoken: String {
+        if !manager.isRefreshing, !succeeded, case .days(let days, _) = state {
+            return "\(DaysLeft.text(days)). \(detail)"
+        }
+        return "\(title). \(detail)"
     }
 
     private var detail: String {
@@ -407,6 +514,7 @@ private struct RenewalCard: View {
     }
 
     private var tint: Color {
+        if manager.isRefreshing || succeeded { return .primary }
         switch state {
         case .nothing: return .primary
         case .expired: return Theme.negative
@@ -423,11 +531,14 @@ private struct RenewalCard: View {
             } else {
                 ProgressView().tint(Theme.accent)
             }
-            Button(role: .cancel) { manager.cancelRefresh() } label: {
-                Text(L("Cancel")).frame(maxWidth: .infinity)
+            // Replacing this app's own certificate has no halfway to stop at.
+            if !manager.isSigningOwnCopy {
+                Button(role: .cancel) { manager.cancelRefresh() } label: {
+                    Text(L("Cancel")).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(SecondaryButtonStyle(), sound: .tap)
+                .controlSize(.large)
             }
-            .buttonStyle(SecondaryButtonStyle(), sound: .tap)
-            .controlSize(.large)
         } else {
             Button { state == .nothing ? manager.load() : manager.renew() } label: {
                 if manager.isWorking {
@@ -471,6 +582,95 @@ private struct RenewalCard: View {
     }
 }
 
+/// The days left as a ring that empties over the week, fills as the apps are
+/// renewed, and closes green once they are. Moves only when what it shows
+/// changes.
+private struct RenewalRing: View {
+    enum Phase: Equatable {
+        case empty, expired, done
+        case days(Int)
+        case renewing(Double)
+    }
+
+    let phase: Phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Drawn in from nothing as the screen first shows.
+    @State private var isDrawn = false
+
+    private static let line: CGFloat = 7
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Theme.control, lineWidth: Self.line)
+            Circle()
+                .trim(from: 0, to: isDrawn || reduceMotion ? fraction : 0)
+                .stroke(color, style: StrokeStyle(lineWidth: Self.line, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            center.transition(centerTransition)
+        }
+        .padding(Self.line / 2)
+        .frame(width: 76, height: 76)
+        .animation(.smooth(duration: 0.6), value: phase)
+        .onAppear {
+            withAnimation(.smooth(duration: 0.9).delay(0.15)) { isDrawn = true }
+        }
+    }
+
+    private var centerTransition: AnyTransition {
+        guard !reduceMotion else { return AnyTransition.opacity }
+        return AnyTransition.scale(scale: 0.7).combined(with: AnyTransition.opacity)
+    }
+
+    private var fraction: Double {
+        switch phase {
+        case .empty:               return 0
+        case .expired, .done:      return 1
+        case .days(let days):      return min(max(Double(days) / 7, 0.04), 1)
+        case .renewing(let share): return max(share, 0.04)
+        }
+    }
+
+    private var color: Color {
+        switch phase {
+        case .empty, .renewing: return Theme.accent
+        case .expired:          return Theme.negative
+        case .done:             return Theme.positive
+        case .days(let days):   return days <= 2 ? Theme.warning : Theme.accent
+        }
+    }
+
+    @ViewBuilder
+    private var center: some View {
+        switch phase {
+        case .empty:
+            symbol("iphone", Theme.muted)
+        case .expired:
+            symbol("exclamationmark", Theme.negative)
+        case .done:
+            symbol("checkmark", Theme.positive)
+        case .renewing:
+            symbol("arrow.clockwise", Theme.accent)
+                .symbolEffect(.pulse, isActive: !reduceMotion)
+        case .days(let days):
+            VStack(spacing: -2) {
+                Text(verbatim: "\(days)")
+                    .font(.title2.weight(.semibold))
+                    .monospacedDigit()
+                    .contentTransition(.numericText(value: Double(days)))
+                Text(DaysLeft.unit(days))
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(Theme.muted)
+            }
+        }
+    }
+
+    private func symbol(_ name: String, _ color: Color) -> some View {
+        Image(systemName: name)
+            .font(.title2.weight(.semibold))
+            .foregroundStyle(color)
+    }
+}
+
 // MARK: - Icon tile
 
 /// One icon of the grid, as on the Home Screen: the icon, the name, and for an
@@ -485,6 +685,8 @@ private struct HomeTileView: View {
     let tile: HomeGrid.Tile
     let ipa: URL?
     let activity: Activity?
+    /// Where the icon's page and sheet grow out of it.
+    let icons: Namespace.ID
 
     private static let side: CGFloat = 60
 
@@ -492,9 +694,13 @@ private struct HomeTileView: View {
         VStack(spacing: 6) {
             HomeIcon(tile: tile, ipa: ipa, side: Self.side)
                 .overlay { overlay }
+                .zoomSource(tile.id, in: icons, cornerRadius: Self.side * 0.225)
                 .overlay(alignment: .topTrailing) {
-                    if tile.hasUpdate, activity == nil { updateMark }
+                    if tile.hasUpdate, activity == nil {
+                        updateMark.transition(.scale.combined(with: .opacity))
+                    }
                 }
+                .animation(.smooth(duration: 0.25), value: activity == nil)
             VStack(spacing: 2) {
                 Text(tile.name)
                     .font(.caption)
@@ -505,6 +711,8 @@ private struct HomeTileView: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(color)
                         .lineLimit(1)
+                        .contentTransition(.numericText())
+                        .animation(.smooth(duration: 0.4), value: left)
                 }
             }
         }
@@ -609,12 +817,46 @@ private struct HomeIcon: View {
     }
 }
 
-/// An icon dims while it's pressed, as on the Home Screen.
+/// An icon gives under the finger; with Reduce Motion on, it only dims.
 private struct HomeTileStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .animation(.smooth(duration: 0.15), value: configuration.isPressed)
+        Pressed(configuration: configuration)
+    }
+
+    private struct Pressed: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.92 : 1)
+                .opacity(configuration.isPressed ? 0.75 : 1)
+                .animation(.spring(response: 0.28, dampingFraction: 0.65), value: configuration.isPressed)
+        }
+    }
+}
+
+/// The icons settle in one after another as they first show, and stay put from
+/// then on.
+private struct TileEntrance: ViewModifier {
+    let index: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    /// 30 ms apart, and nothing past the twelfth waits longer than the twelfth.
+    private var delay: Double { Double(min(index, 11)) * 0.03 }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown ? 1 : 0)
+            .scaleEffect(shown || reduceMotion ? 1 : 0.8)
+            .onAppear {
+                guard !shown else { return }
+                let animation = reduceMotion
+                    ? Animation.easeOut(duration: 0.2)
+                    : Animation.spring(response: 0.45, dampingFraction: 0.72).delay(delay)
+                withAnimation(animation) { shown = true }
+            }
     }
 }
 
@@ -709,6 +951,31 @@ private struct InstalledAppSheet: View {
 }
 
 // MARK: - Install bar
+
+/// Takes the install bar's place for a moment once the app is on.
+private struct InstalledBar: View {
+    let name: String
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.title3)
+                .foregroundStyle(Theme.positive)
+                .symbolEffect(.bounce, value: shown && !reduceMotion)
+            Text(L("%@ is installed", name))
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20)
+        .frame(minHeight: 60)
+        .floatingGlass(in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .onAppear { shown = true }
+    }
+}
 
 /// The install under way, floating over the foot of the grid: the step it's
 /// on, how far it has got, and the way to stop it.

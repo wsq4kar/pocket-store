@@ -44,6 +44,7 @@ struct AnisetteClientConfigView: View {
             }
             saveSection
         }
+        .formPage()
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(L("Client config"))
         .navigationBarTitleDisplayMode(.inline)

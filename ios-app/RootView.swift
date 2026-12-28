@@ -139,6 +139,8 @@ struct RootView: View {
         // In a re-signed SideInstaller's first launch, what the copy it
         // replaces handed over.
         .task { engine.takeInHandoff() }
+        // After this app replaced the certificate it was signed with.
+        .task { engine.continueOwnCopyRecovery() }
         // Installed from a sideinstaller.net order: the certificate it was
         // signed with, inside it.
         .task { await engine.takeInBundledCertificate() }
@@ -158,7 +160,7 @@ struct RootView: View {
         // Apps tab can mark the apps that have one.
         .task { await sourcesManager.checkAtLaunch(apps: appsManager) }
         .tint(Theme.accent)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(.light)
         // A swipe down is a cancel; the sign-in closing it is not.
         .sheet(isPresented: Binding(
             get: { signInSheet != nil },
@@ -509,6 +511,7 @@ struct TwoFactorSheet: View {
                 }
                 .disabled(pending != nil)
             }
+            .formPage()
             .navigationTitle(prompt.expectsCode ? L("Two-Factor Code") : L("Choose How to Get a Code"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -26,6 +26,8 @@ struct SideInstallerApp: App {
         Engine.discardLeftoverUnpackedApps()
         // iOS hands over the last crash's diagnostic now, for Report a problem.
         CrashDiagnostics.shared.start()
+        // Its background tasks have to be known before the launch is over.
+        AutoRenewal.shared.start()
         // Drawn now so the first tap already has its sound.
         SoundEffects.prepare()
     }

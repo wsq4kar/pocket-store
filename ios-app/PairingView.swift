@@ -11,7 +11,6 @@ struct PairingView: View {
     @EnvironmentObject private var loc: Localizer
     @ObservedObject var manager: PairingManager
 
-    @State private var showSettings = false
     @State private var showImporter = false
 
     var body: some View {
@@ -33,8 +32,6 @@ struct PairingView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(AppBackground())
-        .toolbar { settingsToolbarItem(isPresented: $showSettings) }
-        .sheet(isPresented: $showSettings) { SettingsView() }
         .sheet(isPresented: $showImporter) {
             FileImporterRepresentableView(allowedContentTypes: UTType.pairingFileTypes) { urls in
                 guard let url = urls.first else { return }   // empty means cancelled

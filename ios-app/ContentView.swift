@@ -10,7 +10,6 @@ struct ContentView: View {
     /// Observed so labels redraw when the language changes.
     @EnvironmentObject private var loc: Localizer
     @Environment(\.openURL) private var openURL
-    @State private var showSettings = false
     @State private var showImporter = false
     /// True while the pairing-file picker is up.
     @State private var showPairingImporter = false
@@ -98,8 +97,6 @@ struct ContentView: View {
             .animation(.smooth(duration: 0.35), value: showsAdvanced)
         }
         .background(AppBackground())
-        .toolbar { settingsToolbarItem(isPresented: $showSettings) }
-        .sheet(isPresented: $showSettings) { SettingsView() }
         .sheet(isPresented: $showImporter) {
             FileImporterRepresentableView(allowedContentTypes: [.ipa]) { urls in
                 guard let url = urls.first else { return }   // empty means cancelled
@@ -1020,9 +1017,13 @@ struct InstallPopup: View {
     @EnvironmentObject private var loc: Localizer
     /// Shared with the Certificates page; revoke-and-retry runs through it.
     @EnvironmentObject private var certManager: CertManager
+    /// Signs this app again once its certificate is replaced.
+    @ObservedObject private var apps = SideloadedAppsManager.shared
     @Environment(\.openURL) private var openURL
     /// Shows the dialog for choosing which certificate to revoke.
     @State private var showRevokeChooser = false
+    /// The certificate to replace, pending confirmation.
+    @State private var pendingRevoke: DevCert?
     /// Shows the Report a problem sheet from the error popup.
     @State private var showReport = false
 
@@ -1413,69 +1414,164 @@ struct InstallPopup: View {
 
     // MARK: Certificate conflict (Apple error 7460)
 
-    /// Shown on error 7460. With SideStore's certificate to be had, the first
-    /// button gets it (from SideStore, or inside LiveContainer from
-    /// LiveContainer), signs with that and retries the install. The other
-    /// loads the certificates; the dialog asks which one to revoke, then
-    /// retries the install. What either runs into comes up as the Certificates
-    /// popup, above this one.
+    /// Shown on error 7460: the Apple ID's certificate was made elsewhere, most
+    /// often by the iloader that installed this app, and its key isn't here.
+    /// One action replaces it: it's revoked, once the user has confirmed what
+    /// stops working, and this app signs itself again first if it was signed
+    /// with it (`SideloadedAppsManager.signOwnCopy`). Otherwise what stopped is
+    /// tried again. With SideStore's certificate to be had, using that comes
+    /// first. What goes wrong with Apple comes up as the Certificates popup,
+    /// above this one.
     private var certConflictPopup: some View {
-        let sideStoreCertificate = engine.canUseSideStoreCertificate
-        return PopupCard(title: L("A certificate already exists"),
-                         systemImage: "exclamationmark.shield",
+        let needsSigning = SelfResign.recovery == .needsSigning
+        return PopupCard(title: apps.isSigningOwnCopy || needsSigning
+                            ? L("Signing Pocket Store again")
+                            : L("The certificate is another program's"),
+                         systemImage: "checkmark.seal",
                          tint: Theme.warning,
                          onClose: close) {
             VStack(alignment: .leading, spacing: 16) {
-                Text(sideStoreCertificate
-                     ? L("Apple won't issue a second signing certificate for this Apple ID. If you're signed in to SideStore with it, SideInstaller can sign with SideStore's certificate too, and nothing is revoked. Otherwise, revoke the one it has: the install then continues, but it can't be undone.")
-                     : L("Apple won't issue a second signing certificate for this Apple ID. Revoking the one it already has lets the install continue — but it can't be undone."))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if sideStoreCertificate {
-                    sideStoreCertificateButton
-                }
-                Button {
-                    // Load first, so the chooser can name the certificates.
-                    certManager.ensureLoaded { showRevokeChooser = true }
-                } label: {
-                    HStack(spacing: 8) {
-                        if certManager.isWorking {
-                            ProgressView().controlSize(.small)
-                            Text(L("Loading certificates"))
-                        } else {
-                            Image(systemName: "arrow.clockwise.circle")
-                            Text(L("Revoke and retry"))
-                        }
+                if apps.isSigningOwnCopy {
+                    signingOwnCopy
+                } else {
+                    if needsSigning {
+                        certText(L("The old certificate is revoked, and Pocket Store isn't signed with a new one yet. Don't close it: it won't open again until it's signed."))
+                    } else {
+                        certText(L("Apple gives a free Apple ID one certificate. Yours was made by the program that installed Pocket Store from the computer (iloader, for example), and its key stayed there. So nothing can be signed on this iPhone: error 7460."))
+                        certText(L("Pocket Store can replace it with its own. Nothing is revoked until you confirm."))
                     }
-                    .font(.subheadline.weight(.medium))
-                    .frame(maxWidth: .infinity)
+                    if let failure = apps.ownCopyFailure {
+                        Label(failure, systemImage: "exclamationmark.triangle")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.negative)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if needsSigning {
+                        Button { apps.signOwnCopy() } label: { Text(L("Sign Pocket Store")) }
+                            .buttonStyle(PrimaryButtonStyle())
+                            .disabled(isCertBusy)
+                    } else {
+                        replaceButtons
+                    }
                 }
-                .buttonStyle(SecondaryButtonStyle(tint: Theme.warning), sound: .tap)
-                .disabled(certManager.isBusy)
             }
             .animation(.smooth(duration: 0.3), value: certManager.isWorking)
             .animation(.smooth(duration: 0.3), value: certManager.isImporting)
+            .animation(.smooth(duration: 0.3), value: apps.isSigningOwnCopy)
         }
-        .confirmationDialog(L("Which certificate should be revoked?"),
+        .confirmationDialog(L("Which certificate should be replaced?"),
                             isPresented: $showRevokeChooser,
                             titleVisibility: .visible) {
             ForEach(revokeChoices) { cert in
-                Button(revokeButtonLabel(for: cert), role: .destructive) {
-                    certManager.revoke(cert) {
-                        engine.log("Retrying the install after revoking \(cert.displayName).")
-                        engine.runOneClick()
-                    }
-                }
+                Button(revokeButtonLabel(for: cert)) { askToRevoke(cert, afterDialog: true) }
             }
             Button(L("Cancel"), role: .cancel) { }
         } message: {
-            Text(certManager.certs.isEmpty
-                 ? L("Apple reports a certificate on this Apple ID, but none came back in the list. It may be a request that's still pending — wait a few minutes and tap Install again.")
-                 : L("Every app already signed with the certificate you pick will stop launching, on every device — including apps installed by AltStore, SideStore, or a computer. This can't be undone. The install retries straight afterwards.")
-                    + (certManager.certs.contains(where: \.signedSideInstaller)
-                       ? " " + L("Revoking the certificate SideInstaller itself is signed with stops it from opening too, until it's installed again.")
-                       : ""))
+            if certManager.certs.isEmpty {
+                Text(L("Apple reports a certificate on this Apple ID, but none came back in the list. It may be a request that's still pending — wait a few minutes and tap Install again."))
+            }
+        }
+    }
+
+    private func certText(_ text: String) -> some View {
+        Text(text)
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// How signing this app again goes.
+    private var signingOwnCopy: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                ProgressView().controlSize(.small)
+                Text(apps.refreshStatus ?? L("Getting ready"))
+                    .font(.subheadline.weight(.medium))
+            }
+            if engine.installProgress > 0, engine.installProgress < 1 {
+                InstallProgressBar(progress: engine.installProgress, tint: Theme.accent)
+            }
+            certText(L("Stay on this screen. Pocket Store closes by itself at the end: open it again."))
+        }
+    }
+
+    private var isCertBusy: Bool {
+        certManager.isBusy || apps.isWorking || apps.isRefreshing || engine.isRunning
+    }
+
+    /// SideStore's certificate, when it can be had, and replacing the one in
+    /// the way: the main button unless SideStore's is.
+    @ViewBuilder
+    private var replaceButtons: some View {
+        let sideStoreCertificate = engine.canUseSideStoreCertificate
+        if sideStoreCertificate { sideStoreCertificateButton }
+        let replaceButton = Button {
+            // Load first, so the question can name the certificate.
+            certManager.ensureLoaded {
+                let own = certManager.certs.filter(\.signedSideInstaller)
+                if certManager.certs.count == 1, let cert = own.first {
+                    askToRevoke(cert, afterDialog: false)
+                } else {
+                    showRevokeChooser = true
+                }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                if certManager.isWorking {
+                    ProgressView().controlSize(.small)
+                    Text(L("Loading certificates"))
+                } else {
+                    Text(L("Replace the certificate"))
+                }
+            }
+            .frame(maxWidth: sideStoreCertificate && !engine.sideStoreSentNoCertificate ? .infinity : nil)
+        }
+        .disabled(isCertBusy)
+        Group {
+            if sideStoreCertificate, !engine.sideStoreSentNoCertificate {
+                replaceButton.buttonStyle(SecondaryButtonStyle(tint: Theme.warning), sound: .tap)
+            } else {
+                replaceButton.buttonStyle(PrimaryButtonStyle())
+            }
+        }
+        // On the button, apart from the card's dialog: one view, one of them.
+        .alert(pendingRevoke?.signedSideInstaller == true ? L("Replace Pocket Store's certificate?")
+                                                          : L("Revoke this certificate?"),
+               isPresented: Binding(get: { pendingRevoke != nil },
+                                    set: { if !$0 { pendingRevoke = nil } }),
+               presenting: pendingRevoke) { cert in
+            Button(cert.signedSideInstaller ? L("Revoke and sign again") : L("Revoke and retry"),
+                   role: .destructive) { replace(cert) }
+            Button(L("Cancel"), role: .cancel) { }
+        } message: { cert in
+            Text(cert.signedSideInstaller ? CertReplacement.ownWarning(for: cert)
+                                          : CertReplacement.otherWarning(for: cert))
+        }
+        Text(L("Have it as a .p12 file? Import it under Settings › Certificates, and nothing is revoked."))
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Asks before revoking `cert`. Right after the chooser, once that is gone:
+    /// iOS drops an alert that comes up while a dialog leaves.
+    private func askToRevoke(_ cert: DevCert, afterDialog: Bool) {
+        guard afterDialog else {
+            pendingRevoke = cert
+            return
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            pendingRevoke = cert
+        }
+    }
+
+    /// Replaces `cert`, which the user has just confirmed.
+    private func replace(_ cert: DevCert) {
+        if cert.signedSideInstaller {
+            apps.signOwnCopy(revoking: cert)
+        } else {
+            certManager.revoke(cert) { engine.resumeAfterCertConflict() }
         }
     }
 
@@ -1522,17 +1618,36 @@ struct InstallPopup: View {
     }
 }
 
-// MARK: - Toolbar
+/// What the user is told before a certificate is revoked: what stops working,
+/// and what happens next. Shared by the error 7460 popup and the Certificates
+/// page.
+enum CertReplacement {
+    /// For the certificate this app was signed with, which it then signs itself
+    /// again without.
+    static func ownWarning(for cert: DevCert) -> String {
+        let parts: [String] = [
+            L("“%@” will be revoked. This can't be undone.", name(cert)),
+            L("Every app signed with it stops opening, on all your devices, until it's renewed or installed again. That includes what iloader installed."),
+            L("Pocket Store first checks the connection and the Apple ID, then revokes, and signs itself again right away. Keep Wi-Fi and Loopback on and don't close it before it closes by itself."),
+            L("If it then says “Untrusted Developer”, trust it in Settings › General › VPN & Device Management."),
+        ]
+        return parts.joined(separator: "\n\n")
+    }
 
-extension View {
-    /// The gear button that opens Settings, shared by every screen.
-    func settingsToolbarItem(isPresented: Binding<Bool>) -> some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Button { isPresented.wrappedValue = true } label: {
-                Image(systemName: "gearshape")
-            }
-            .tint(.primary)
+    static func otherWarning(for cert: DevCert) -> String {
+        var parts: [String] = [
+            L("“%@” will be revoked. This can't be undone.", name(cert)),
+            L("Every app signed with it stops opening, on all your devices, until it's renewed or installed again. What stopped is tried again right afterwards."),
+        ]
+        // Which certificate signed this copy can't always be read.
+        if InstalledSigner.certificateSerials.isEmpty {
+            parts.append(L("Revoking the certificate SideInstaller itself is signed with stops it from opening too, until it's installed again."))
         }
+        return parts.joined(separator: "\n\n")
+    }
+
+    private static func name(_ cert: DevCert) -> String {
+        cert.machineLabel.map { "\(cert.displayName) — \($0)" } ?? cert.displayName
     }
 }
 
@@ -1737,7 +1852,7 @@ struct StepNode: View {
 
     private var stroke: Color {
         switch state {
-        case .pending: Theme.ice.opacity(0.18)
+        case .pending: Theme.ink.opacity(0.18)
         case .active:  Theme.accent
         case .done:    Theme.hairline
         default:       color.opacity(0.4)
@@ -1873,7 +1988,7 @@ struct AppIconTile: View {
         }
         .frame(width: side, height: side)
         .clipShape(tile)
-        // A dark icon would melt into the field without it.
+        // A white icon would melt into the field without it.
         .overlay(tile.strokeBorder(Theme.hairline, lineWidth: 1))
         .accessibilityHidden(true)
     }
@@ -1889,7 +2004,7 @@ enum AppIconMenuImage {
     static func image(for source: InstallSource) -> UIImage {
         if let image = drawn[source] { return image }
         let renderer = ImageRenderer(content: AppIconTile(source: source, side: 28)
-            .environment(\.colorScheme, .dark))
+            .environment(\.colorScheme, .light))
         renderer.scale = 3
         let image = (renderer.uiImage ?? UIImage()).withRenderingMode(.alwaysOriginal)
         drawn[source] = image

@@ -9,7 +9,6 @@ struct JITView: View {
     @Environment(Engine.self) private var engine
     @ObservedObject var manager: JITManager
 
-    @State private var showSettings = false
     @State private var query = ""
 
     var body: some View {
@@ -41,8 +40,6 @@ struct JITView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(AppBackground())
-        .toolbar { settingsToolbarItem(isPresented: $showSettings) }
-        .sheet(isPresented: $showSettings) { SettingsView() }
         .onAppear { manager.autoLoad() }
     }
 

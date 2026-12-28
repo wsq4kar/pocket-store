@@ -14,13 +14,10 @@ struct AdvancedTools {
     let jit: JITManager
 }
 
-/// Settings: the tab with what's needed now and then, the Advanced page behind
-/// it with everything else, and the sheet the advanced pages open with their
-/// gear, which has both in one.
+/// Settings: the tab with what's needed now and then, and the Advanced page
+/// behind it with everything else.
 struct SettingsView: View {
     enum Page {
-        /// The whole of it, as a sheet.
-        case sheet
         /// The Settings tab.
         case main
         /// Settings › Advanced, on the tab's `NavigationStack`.
@@ -28,10 +25,10 @@ struct SettingsView: View {
     }
 
     private let page: Page
-    /// The pages Advanced leads to; nil in the sheet, which is opened from one.
-    private let tools: AdvancedTools?
+    /// The pages Settings and Advanced lead to.
+    private let tools: AdvancedTools
 
-    init(page: Page = .sheet, tools: AdvancedTools? = nil) {
+    init(page: Page, tools: AdvancedTools) {
         self.page = page
         self.tools = tools
     }
@@ -41,7 +38,6 @@ struct SettingsView: View {
     @EnvironmentObject private var loc: Localizer
     /// The saved Apple IDs the Account section manages.
     @EnvironmentObject private var accounts: AccountStore
-    @Environment(\.dismiss) private var dismiss
 
     /// Owned here; a new instance just rescans the disk.
     @StateObject private var downloadsManager = DownloadsManager()
@@ -75,9 +71,6 @@ struct SettingsView: View {
     @State private var showReport = false
     /// Buttons, switches and messages make sounds; see `SoundEffects`.
     @AppStorage(SoundEffects.enabledKey) private var soundEffects = true
-    @AppStorage(RenewalReminder.enabledKey) private var remindsToRenew = true
-    /// True once iOS has been told not to show this app's notifications.
-    @State private var notificationsRefused = false
 
     private struct DeveloperModeNote {
         let text: String
@@ -86,15 +79,6 @@ struct SettingsView: View {
 
     var body: some View {
         switch page {
-        case .sheet:
-            NavigationStack {
-                form(title: L("Settings"))
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button(L("Done")) { dismiss() }
-                        }
-                    }
-            }
         case .main:
             NavigationStack { form(title: L("Settings")) }
         case .advanced:
@@ -105,14 +89,15 @@ struct SettingsView: View {
     @ViewBuilder
     private var mainSections: some View {
         accountSection
-        if page == .main { renewalSection }
+        certificatesSection
+        RenewalSection()
         connectionSection
         languageSection
     }
 
     @ViewBuilder
     private var advancedSections: some View {
-        if let tools { toolsSection(tools) }
+        toolsSection
         SigningSection()
         advancedSection
         ColorSections()
@@ -125,10 +110,15 @@ struct SettingsView: View {
 
     private func form(title: String) -> some View {
         Form {
-            if page != .advanced { mainSections }
-            if page != .main { advancedSections }
-            if page == .main, let tools { moreSection(tools) }
+            switch page {
+            case .main:
+                mainSections
+                moreSection
+            case .advanced:
+                advancedSections
+            }
         }
+        .formPage()
         .sheet(item: $editorTarget) { AccountEditor(target: $0) }
         .sheet(isPresented: $showReport) { ReportProblemView() }
         .alert(L("Remove this Apple ID?"),
@@ -150,10 +140,6 @@ struct SettingsView: View {
         .onAppear {
             anisetteIsCustom = !engine.anisetteServers.contains { $0.address == engine.anisetteURL }
             downloadsManager.refresh()
-        }
-        .task {
-            guard page == .main else { return }
-            notificationsRefused = await RenewalReminder.isRefused()
         }
         .alert(L("Delete this download?"),
                isPresented: Binding(get: { pendingDelete != nil },
@@ -296,38 +282,25 @@ struct SettingsView: View {
         .contentShape(Rectangle())
     }
 
-    // MARK: Renewal
+    // MARK: Certificates
 
-    /// The reminder before the apps run out, and the way to have them renewed
-    /// with no one tapping anything.
-    private var renewalSection: some View {
+    /// Here rather than under Advanced: error 7460 sends people looking for it.
+    private var certificatesSection: some View {
         Section {
-            Toggle(L("Remind me 2 days before"), isOn: $remindsToRenew)
-                .onChange(of: remindsToRenew) { _, _ in
-                    Task {
-                        await RenewalReminder.start()
-                        notificationsRefused = await RenewalReminder.isRefused()
-                    }
-                }
-            Button {
-                engine.showGuide(Guides.refreshDaily(needsLoopback: !engine.pairingOpensDirectly))
+            NavigationLink {
+                CertsView(manager: tools.certificates)
             } label: {
-                Label(L("Renew automatically"), systemImage: "clock.arrow.circlepath")
+                Label(L("Certificates"), systemImage: "checkmark.seal")
             }
-            .disabled(engine.isRunning)
-        } header: {
-            Text(L("Renewal"))
         } footer: {
-            Text(remindsToRenew && notificationsRefused
-                 ? L("Notifications are off for Pocket Store. Turn them on in the Settings app, under Notifications.")
-                 : L("iOS lets apps renew by themselves only through the Shortcuts app: set it up once, and they renew every day."))
+            Text(L("What Apple lets your apps be signed with. If signing stops with error 7460, it's fixed here."))
         }
     }
 
     // MARK: More
 
     /// The tab's last rows: everything advanced, a problem's report, and About.
-    private func moreSection(_ tools: AdvancedTools) -> some View {
+    private var moreSection: some View {
         Section {
             NavigationLink {
                 SettingsView(page: .advanced, tools: tools)
@@ -346,7 +319,7 @@ struct SettingsView: View {
     }
 
     /// The pages most people never need.
-    private func toolsSection(_ tools: AdvancedTools) -> some View {
+    private var toolsSection: some View {
         Section {
             NavigationLink {
                 ContentView()
@@ -357,11 +330,6 @@ struct SettingsView: View {
                 AppsView(manager: tools.apps)
             } label: {
                 Label(L("Sideloaded apps"), systemImage: "square.grid.2x2")
-            }
-            NavigationLink {
-                CertsView(manager: tools.certificates)
-            } label: {
-                Label(L("Certificates"), systemImage: "checkmark.seal")
             }
             NavigationLink {
                 JITView(manager: tools.jit)
@@ -428,7 +396,7 @@ struct SettingsView: View {
         Section {
             LabeledContent(L("This iPhone"), value: ConnectionHelp.status(engine.reach, opensDirectly: engine.pairingOpensDirectly))
             // Generating a pairing file on the iPhone itself needs iOS 27.
-            if let tools, Engine.deviceCanSelfPair {
+            if Engine.deviceCanSelfPair {
                 NavigationLink {
                     PairingView(manager: tools.pairing)
                 } label: {
@@ -800,6 +768,7 @@ private struct BackupConnectionView: View {
                 Text(L("Where the backup connection finds this iPhone. Leave it at 10.7.0.1 unless you changed LocalDevVPN's addresses."))
             }
         }
+        .formPage()
         .navigationTitle(L("Backup connection"))
         .navigationBarTitleDisplayMode(.inline)
     }

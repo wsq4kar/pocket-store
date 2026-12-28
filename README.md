@@ -11,6 +11,11 @@ Changed from upstream 2.7.3:
   installs the newest version the iPhone's iOS takes.
 - One "Renew all" button with the days left, this app's own copy included, and a notification two
   days before the first app runs out.
+- Automatic renewal, when the app is opened and, as far as iOS allows, in the background. It only
+  installs new provisioning profiles: it never reinstalls an app or touches a certificate.
+- On error 7460 the certificate in the way can be replaced, once confirmed: this app then signs
+  itself again first, if it was signed with that one.
+- A white look with a grid, one accent colour, and a redrawn icon.
 - Three tabs: Apps, Sources and Settings. Everything else is under Settings > Advanced.
 - A Russian translation, on by default.
 - Its own name, bundle ID (`com.wsq4kar.pocketstore`) and link scheme (`pocketstore://`).

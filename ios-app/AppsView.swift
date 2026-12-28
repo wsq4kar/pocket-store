@@ -207,7 +207,7 @@ enum ExpiryUrgency {
         case .expired, .critical: return Theme.negative
         case .soon:               return Theme.warning
         // Between the warning and the positive, toned like them.
-        case .later:              return Color(red: 214 / 255, green: 194 / 255, blue: 86 / 255)
+        case .later:              return Color(red: 133 / 255, green: 109 / 255, blue: 0 / 255)
         case .comfortable:        return Theme.positive
         case .unknown:            return .secondary
         }
@@ -387,6 +387,8 @@ final class SideloadedAppsManager: ObservableObject {
         var failure: String?
         /// The apps it went through, each `done` or `failed`.
         var jobs: [RefreshJob] = []
+        /// True when it was the Apple ID sign-in that failed.
+        var stoppedAtSignIn = false
         var refreshed: Int { jobs.filter { $0.state == .done }.count }
     }
 
@@ -612,9 +614,11 @@ final class SideloadedAppsManager: ObservableObject {
 
     /// Refreshes `selected` in the background, as the page lists them, with
     /// SideInstaller's own copy last (`ownCopyLast`). A run that can't start
-    /// says why in a popup when `showsFailure` is set.
+    /// says why in a popup when `showsFailure` is set. A `quiet` one asks for
+    /// nothing, and only installs new profiles (`AutoRenewal`).
     @discardableResult
-    private func startRefresh(_ selected: [RefreshJob], showsFailure: Bool) -> Task<RefreshOutcome, Never> {
+    private func startRefresh(_ selected: [RefreshJob], showsFailure: Bool,
+                              quiet: Bool = false) -> Task<RefreshOutcome, Never> {
         jobs = Self.ownCopyLast(selected, own: Bundle.main.bundleIdentifier)
         isRefreshing = true
         lastError = nil
@@ -623,72 +627,169 @@ final class SideloadedAppsManager: ObservableObject {
         engine.log("=== Refresh all: \(jobs.count) app(s) ===")
 
         let task = Task { () -> RefreshOutcome in
+            if quiet {
+                return await MobileDataMode.quietly { await runRefresh(showsFailure: showsFailure, quiet: true) }
+            }
             // The whole refresh is one action for Mobile Data Mode, which
             // keeps the tunnel it opens for every app.
-            await MobileDataMode.shared.run(.refresh) { () -> RefreshOutcome in
-                defer {
-                    isRefreshing = false
-                    refreshStatus = nil
-                    refreshTask = nil
-                }
-                do {
-                    try await engine.prepareRefresh()
-                } catch is CancellationError {
-                    engine.log("Refresh all: stopped before it began.")
-                    jobs = []
-                    return RefreshOutcome(failure: L("Nothing was refreshed."))
-                } catch {
-                    let message = Self.text(for: error)
-                    if showsFailure { lastError = message }
-                    engine.log("⛔️ Refresh all: \(message)")
-                    jobs = []
-                    return RefreshOutcome(failure: message)
-                }
-
-                var refreshed = 0
-                for index in jobs.indices {
-                    // Cancellation is checked between apps; signing and installing
-                    // can't be interrupted midway.
-                    if Task.isCancelled { break }
-                    let job = jobs[index]
-                    // Skip apps signed by a different team: the new bundle ID would
-                    // install a second copy instead of replacing the app.
-                    if let team = engine.refreshTeamID, let installed = job.teamID, installed != team {
-                        jobs[index].state = .failed(
-                            L("Signed by team %@, not the one you're signed in as — refreshing it here would install a second copy.", installed))
-                        continue
-                    }
-                    jobs[index].state = .working
-                    refreshStatus = L("Refreshing %@", job.name)
-                    do {
-                        try await engine.refreshInstalledApp(
-                            named: job.name, bundleID: job.bundleID, ipaPath: job.ipa?.path,
-                            installed: entries.first { $0.app.bundleID == job.bundleID })
-                        jobs[index].state = .done
-                        refreshed += 1
-                    } catch {
-                        let message = Self.text(for: error)
-                        jobs[index].state = .failed(message)
-                        engine.log("⛔️ Refresh \(job.name): \(message)")
-                    }
-                }
-
-                refreshSummary = jobs.count == 1
-                    ? (refreshed == 1 ? Self.refreshedNotice(withCertificate: engine.signsWithImportedCertificate)
-                                      : L("Nothing was refreshed."))
-                    : L("Refreshed %d of %d apps.", refreshed, jobs.count)
-                engine.log("Refresh all finished: \(refreshed)/\(jobs.count) refreshed.")
-                let outcome = RefreshOutcome(jobs: jobs)
-                // Read the device again, so the days on screen are the new ones.
-                if refreshed > 0 {
-                    isRefreshing = false        // `load` won't run while a refresh holds the link
-                    load(quiet: true)
-                }
-                return outcome
+            return await MobileDataMode.shared.run(.refresh) {
+                await runRefresh(showsFailure: showsFailure, quiet: false)
             }
         }
         refreshTask = task
         return task
+    }
+
+    /// Goes through `jobs`, inside `startRefresh`'s task.
+    private func runRefresh(showsFailure: Bool, quiet: Bool) async -> RefreshOutcome {
+        defer {
+            isRefreshing = false
+            refreshStatus = nil
+            refreshTask = nil
+        }
+        do {
+            try await engine.prepareRefresh()
+        } catch is CancellationError {
+            engine.log("Refresh all: stopped before it began.")
+            jobs = []
+            return RefreshOutcome(failure: L("Nothing was refreshed."),
+                                  stoppedAtSignIn: engine.refreshStoppedAtSignIn)
+        } catch {
+            let message = Self.text(for: error)
+            if showsFailure { lastError = message }
+            engine.log("⛔️ Refresh all: \(message)")
+            jobs = []
+            return RefreshOutcome(failure: message, stoppedAtSignIn: engine.refreshStoppedAtSignIn)
+        }
+
+        var refreshed = 0
+        for index in jobs.indices {
+            // Cancellation is checked between apps; signing and installing
+            // can't be interrupted midway.
+            if Task.isCancelled { break }
+            let job = jobs[index]
+            // Skip apps signed by a different team: the new bundle ID would
+            // install a second copy instead of replacing the app.
+            if let team = engine.refreshTeamID, let installed = job.teamID, installed != team {
+                jobs[index].state = .failed(
+                    L("Signed by team %@, not the one you're signed in as — refreshing it here would install a second copy.", installed))
+                continue
+            }
+            jobs[index].state = .working
+            refreshStatus = L("Refreshing %@", job.name)
+            do {
+                try await engine.refreshInstalledApp(
+                    named: job.name, bundleID: job.bundleID, ipaPath: quiet ? nil : job.ipa?.path,
+                    installed: entries.first { $0.app.bundleID == job.bundleID },
+                    allowsReinstall: !quiet)
+                jobs[index].state = .done
+                refreshed += 1
+            } catch {
+                let message = Self.text(for: error)
+                jobs[index].state = .failed(message)
+                engine.log("⛔️ Refresh \(job.name): \(message)")
+            }
+        }
+
+        refreshSummary = jobs.count == 1
+            ? (refreshed == 1 ? Self.refreshedNotice(withCertificate: engine.signsWithImportedCertificate)
+                              : L("Nothing was refreshed."))
+            : L("Refreshed %d of %d apps.", refreshed, jobs.count)
+        engine.log("Refresh all finished: \(refreshed)/\(jobs.count) refreshed.")
+        let outcome = RefreshOutcome(jobs: jobs)
+        // Read the device again, so the days on screen are the new ones.
+        if refreshed > 0 {
+            isRefreshing = false        // `load` won't run while a refresh holds the link
+            load(quiet: true)
+        }
+        return outcome
+    }
+
+    /// Refreshes the last run's apps that failed again.
+    func retryFailed() {
+        let failed = Set(jobs.filter { if case .failed = $0.state { true } else { false } }.map(\.bundleID))
+        refresh(refreshable.filter { failed.contains($0.bundleID) })
+    }
+
+    /// Reads the device and renews the apps of `mine` that `isDue` picks with
+    /// new profiles alone, asking for nothing. Nil when none was due after all.
+    func renewQuietly(_ isDue: (RenewalRecord) -> Bool) async throws -> RefreshOutcome? {
+        try await waitUntilIdle()
+        isWorking = true
+        do {
+            try await MobileDataMode.quietly { try await performLoad() }
+        } catch {
+            isWorking = false
+            throw error
+        }
+        isWorking = false
+        let due = Set(mine.filter { isDue(RenewalRecord($0)) }.map(\.id))
+        let selected = mineRefreshable.filter { due.contains($0.bundleID) }
+        guard !selected.isEmpty, !engine.isRunning, !isRefreshing, !Task.isCancelled else { return nil }
+        let outcome = await startRefresh(selected, showsFailure: false, quiet: true).value
+        // The new days, for the reminder and the next run.
+        try? await waitUntilIdle()
+        return outcome
+    }
+
+    // MARK: - Replacing the certificate that signed this app
+
+    /// True while `signOwnCopy` runs.
+    @Published private(set) var isSigningOwnCopy = false
+    /// Why it stopped, for the error 7460 popup.
+    @Published private(set) var ownCopyFailure: String?
+
+    /// Signs this app again and installs it over itself, with a certificate of
+    /// its own. `cert` is the one in the way (error 7460), which signed this
+    /// copy, say from iloader on a computer: it's revoked first, once the
+    /// device link, the Apple ID and this copy have all been found fit for
+    /// what follows. From then on this copy won't open again until it's
+    /// signed, which `SelfResign.recovery` keeps note of. iOS closes the app as
+    /// it's replaced. Only ever called once the user has confirmed it.
+    func signOwnCopy(revoking cert: DevCert? = nil) {
+        guard !isRefreshing, !isWorking, !engine.isRunning, let own = Self.ownBundleID else { return }
+        jobs = []
+        isSigningOwnCopy = true
+        isRefreshing = true
+        ownCopyFailure = nil
+        lastError = nil
+        refreshSummary = nil
+        refreshStatus = L("Checking the connection and the Apple ID")
+        // Its popup shows how this goes, wherever it was started.
+        engine.certConflict = true
+        engine.log("=== Signing Pocket Store again\(cert == nil ? "" : ", in place of the certificate it was installed with") ===")
+        Task {
+            await MobileDataMode.shared.run(.refresh) {
+                defer {
+                    isRefreshing = false
+                    isSigningOwnCopy = false
+                    refreshStatus = nil
+                }
+                do {
+                    try await engine.prepareRefresh()
+                    try engine.checkOwnCopyCanBeSigned()
+                    if let cert {
+                        refreshStatus = L("Revoking the certificate")
+                        // Why not comes up as the Certificates popup.
+                        guard await CertManager.shared.revokeAndWait(cert) else {
+                            ownCopyFailure = L("Apple didn't confirm that the certificate was revoked. Check it under Settings › Certificates.")
+                            return
+                        }
+                        UserDefaults.standard.set(CodeSignature.portalSerial(cert.serialNumber),
+                                                  forKey: SelfResign.revokedSerialKey)
+                    }
+                    refreshStatus = L("Signing and installing")
+                    try await engine.refreshInstalledApp(named: AppBrand.name, bundleID: own, ipaPath: nil)
+                    // iOS closes the app before this, unless it takes its time.
+                    engine.certConflict = false
+                } catch is CancellationError {
+                    ownCopyFailure = L("Stopped.")
+                } catch {
+                    ownCopyFailure = Self.text(for: error)
+                    engine.log("⛔️ Signing Pocket Store again: \(ownCopyFailure ?? "")")
+                }
+            }
+        }
     }
 
     // MARK: - Shortcuts
@@ -865,7 +966,6 @@ struct AppsView: View {
     @Environment(Engine.self) private var engine
     @ObservedObject var manager: SideloadedAppsManager
 
-    @State private var showSettings = false
     /// Shows the "Refresh all" confirmation alert.
     @State private var confirmRefresh = false
 
@@ -893,8 +993,6 @@ struct AppsView: View {
             .animation(.smooth(duration: 0.3), value: engine.reach)
         }
         .background(AppBackground())
-        .toolbar { settingsToolbarItem(isPresented: $showSettings) }
-        .sheet(isPresented: $showSettings) { SettingsView() }
         .onAppear { manager.autoLoad() }
         .alert(L("Refresh all apps?"), isPresented: $confirmRefresh) {
             Button(L("Refresh all")) { manager.refreshAll() }
@@ -985,7 +1083,7 @@ struct AppsView: View {
             .disabled(manager.isWorking || manager.isRefreshing)
             .cascadeItem(2)
         } else {
-            Button { manager.load() } label: { loadLabel(spinner: .white) }
+            Button { manager.load() } label: { loadLabel(spinner: Theme.onFill) }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(manager.isWorking || manager.isRefreshing)
                 .cascadeItem(2)

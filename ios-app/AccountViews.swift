@@ -135,7 +135,7 @@ struct OfficialSourceWarningActions: View {
             // reading as the way on.
             Button(L("I understand the risks")) { confirmRisk = true }
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.3))
+                .foregroundStyle(Theme.muted.opacity(0.7))
                 .buttonStyle(.plain, sound: .tap)
                 .padding(.top, 8)
         }
@@ -253,6 +253,7 @@ struct AccountEditor: View {
                      : L("Enter the password again to save this Apple ID."))
             }
         }
+        .formPage()
         .navigationTitle(target.account == nil ? L("Add Apple ID") : L("Edit Apple ID"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

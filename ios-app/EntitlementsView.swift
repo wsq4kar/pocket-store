@@ -488,7 +488,6 @@ struct EntitlementsView: View {
     @EnvironmentObject private var loc: Localizer
     @ObservedObject var manager: EntitlementsManager
 
-    @State private var showSettings = false
 
     var body: some View {
         ScrollView {
@@ -506,8 +505,6 @@ struct EntitlementsView: View {
             .animation(.smooth(duration: 0.35), value: manager.teamSummary)
         }
         .background(AppBackground())
-        .toolbar { settingsToolbarItem(isPresented: $showSettings) }
-        .sheet(isPresented: $showSettings) { SettingsView() }
         .onAppear { manager.autoLoad() }
     }
 
@@ -690,7 +687,7 @@ private struct EntitlementPicker: View {
                 ForEach(Entitlement.inGroup(group)) { entitlement in
                     row(entitlement)
                     if entitlement.id != Entitlement.inGroup(group).last?.id {
-                        Divider().overlay(Color.white.opacity(0.06))
+                        Divider().overlay(Theme.hairline)
                     }
                 }
             }

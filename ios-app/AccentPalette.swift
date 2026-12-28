@@ -65,28 +65,6 @@ struct RGBColor: Codable, Hashable, Sendable {
         return .white
     }
 
-    /// How much colour is in it, 0 for a grey to 1.
-    var saturation: Double {
-        let (high, low) = (max(red, green, blue), min(red, green, blue))
-        return high == 0 ? 0 : Double(high - low) / Double(high)
-    }
-
-    /// This colour's hue, as bright as `model` and as strong: a pale colour
-    /// comes out weaker, a grey as a grey.
-    func toned(like model: RGBColor) -> RGBColor {
-        let (high, low) = (max(red, green, blue), min(red, green, blue))
-        let strength = model.saturation * min(saturation / 0.6, 1)
-        func channel(_ byte: UInt8, at value: Double) -> UInt8 {
-            let hue = high == low ? 1 : Double(byte - low) / Double(high - low)
-            return UInt8((value * (1 - strength * (1 - hue))).rounded())
-        }
-        for value in stride(from: 255.0, through: 0, by: -1) {
-            let toned = RGBColor(channel(red, at: value), channel(green, at: value), channel(blue, at: value))
-            if toned.luminance <= model.luminance { return toned }
-        }
-        return .black
-    }
-
     /// This colour, mixed with black by `share` or more, until `isEnough`.
     func darkened(from share: Double = 0, until isEnough: (RGBColor) -> Bool) -> RGBColor {
         for share in stride(from: share, to: 1, by: 0.01) {
@@ -109,21 +87,20 @@ extension RGBColor {
     /// One step above a card: popups, which float over the dimmed app.
     static let raised = RGBColor(20, 30, 49)
 
-    /// The app's own colour, main and secondary, until another is picked in
-    /// Settings.
+    /// The app's own colour, until another is picked in Settings.
     static let standardAccent = RGBColor(38, 105, 237)
     /// The deep blue the logo art's patterns are drawn in, in the asset
     /// catalog.
     static let artNavy = RGBColor(9, 50, 143)
 }
 
-/// The shades the app draws from the main colour picked in Settings, a job
+/// The shades drawn from the colour picked in Settings, a job
 /// each. The picked colour fills the buttons as it is; the others come from
-/// it, moved just far enough to be readable where they're used. The surfaces
-/// behind them are `SurfacePalette`'s, as bright as the app's own whatever
-/// their colour, so what's readable on those is readable on all of them.
+/// it, moved just far enough to be readable where they're used.
 ///
-/// Compiled into the widget extension too, so a Live Activity matches.
+/// These are the ones for a dark surface: the Live Activities, which iOS shows
+/// on black. The app itself is white, and draws with `LightPalette`. Compiled
+/// into the widget extension too.
 struct AccentPalette: Hashable, Sendable {
     /// Filled areas: the main button and a ticked box.
     let fill: RGBColor
@@ -157,38 +134,5 @@ struct AccentPalette: Hashable, Sendable {
         // the white art wouldn't show on it.
         shade = fill.darkened(from: 0.4) { $0.contrast(with: .white) >= 4.5 }
         wash = shade.darkened { $0.contrast(with: .page) <= 2.2 }
-    }
-}
-
-/// What the app's cards, popups and quiet controls are drawn in, from the
-/// secondary colour picked in Settings. Always as dark, or as pale, as the
-/// app's own navy ramp, with only the hue changed, so text reads the same on
-/// any of them. The page behind them stays near-black.
-struct SurfacePalette: Hashable, Sendable {
-    /// A card on the page.
-    let card: RGBColor
-    /// One step above a card: popups.
-    let raised: RGBColor
-    /// The pale tone that controls and edges are drawn in, faintly.
-    let ice: RGBColor
-    /// Captions, meta and quiet icons: at least 4.5:1 on a popup.
-    let muted: RGBColor
-
-    /// The app's own navy, picked by hand.
-    static let standard = SurfacePalette(card: .card, raised: .raised,
-                                         ice: RGBColor(185, 211, 249), muted: RGBColor(127, 141, 165))
-
-    private init(card: RGBColor, raised: RGBColor, ice: RGBColor, muted: RGBColor) {
-        self.card = card
-        self.raised = raised
-        self.ice = ice
-        self.muted = muted
-    }
-
-    init(_ color: RGBColor) {
-        let own = Self.standard
-        self = color == .standardAccent ? own
-            : SurfacePalette(card: color.toned(like: own.card), raised: color.toned(like: own.raised),
-                             ice: color.toned(like: own.ice), muted: color.toned(like: own.muted))
     }
 }

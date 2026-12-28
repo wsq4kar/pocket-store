@@ -2045,7 +2045,6 @@ struct SideBySideView: View {
     @EnvironmentObject private var accounts: AccountStore
     @ObservedObject var manager: SideBySideManager
 
-    @State private var showSettings = false
     @State private var showReport = false
     @State private var showImporter = false
     /// The Customize sheet for the picked IPA.
@@ -2103,9 +2102,7 @@ struct SideBySideView: View {
                     .tint(.primary)
                 }
             }
-            settingsToolbarItem(isPresented: $showSettings)
         }
-        .sheet(isPresented: $showSettings) { SettingsView() }
         .sheet(isPresented: $showReport) { ReportProblemView(sideBySide: manager.reportSnapshot) }
         .sheet(item: $customizing, onDismiss: { customizedRevision += 1 }) { request in
             CustomizeView(request: request)
@@ -3266,7 +3263,7 @@ private struct StageDots: View {
         HStack(spacing: 8) {
             ForEach(1...total, id: \.self) { index in
                 Capsule()
-                    .fill(index <= current ? Theme.accent : Theme.ice.opacity(0.14))
+                    .fill(index <= current ? Theme.accent : Theme.ink.opacity(0.14))
                     .frame(width: index == current ? 24 : 8, height: 8)
             }
         }
