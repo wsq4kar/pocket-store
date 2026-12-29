@@ -55,6 +55,43 @@ enum HomeGrid {
         return content
     }
 
+    // MARK: Search
+
+    /// The tiles of `content` that `text` finds by the app's name, its
+    /// developer or its bundle ID, those found by the name first. Every word of
+    /// it has to be there, in any order; case and accents don't matter.
+    static func search(_ content: Content, for text: String) -> Content {
+        let words = text.split(whereSeparator: \.isWhitespace).map { plain(String($0)) }
+        guard !words.isEmpty else { return content }
+        return Content(installed: found(in: content.installed, words),
+                       available: found(in: content.available, words))
+    }
+
+    private static func found(in tiles: [Tile], _ words: [String]) -> [Tile] {
+        var byName: [Tile] = []
+        var byRest: [Tile] = []
+        for tile in tiles {
+            let names = [tile.name, tile.listing?.app.name ?? ""].map(plain)
+            if words.allSatisfy({ word in names.contains { $0.contains(word) } }) {
+                byName.append(tile)
+                continue
+            }
+            let developer = plain(tile.listing?.app.developerName ?? "")
+            let ids = [tile.record?.bundleID ?? "", tile.listing?.app.bundleIdentifier ?? ""].map(plain)
+            let isFound = words.allSatisfy { word in
+                if names.contains(where: { $0.contains(word) }) || developer.contains(word) { return true }
+                // A letter or two is in nearly every bundle ID.
+                return word.count > 2 && ids.contains { $0.contains(word) }
+            }
+            if isFound { byRest.append(tile) }
+        }
+        return byName + byRest
+    }
+
+    private static func plain(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    }
+
     /// One listing for each app, where several sources have it: the newest
     /// version this iPhone's iOS takes. Apps with nothing but betas are left
     /// to the Sources tab.
@@ -109,6 +146,12 @@ struct HomeView: View {
     /// The tile the open page or sheet grew out of.
     @State private var openedFrom = ""
     @State private var showImporter = false
+    /// What the search field holds.
+    @State private var searchText = ""
+    /// True once something was searched for: icons that come back then do so at
+    /// once, not one after another.
+    @State private var hasSearched = false
+    @FocusState private var isTyping: Bool
     /// The app an install has just put here, for the bar to say so a moment.
     @State private var justInstalled: String?
     @Namespace private var icons
@@ -118,33 +161,24 @@ struct HomeView: View {
         // Read so the days are counted again when the app comes back.
         let _ = engine.foregroundVisits
         let mine = records
-        let content = HomeGrid.content(mine: mine, others: others, listings: listings)
+        let all = HomeGrid.content(mine: mine, others: others, listings: listings)
+        let content = HomeGrid.search(all, for: searchText)
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    SystemVersionLabel(version: engine.osVersionText)
-                        .padding(.bottom, -8)
-                    RenewalCard(manager: manager, records: mine)
-                    if engine.showsConnectionNote {
-                        PanelCard { ConnectionNote() }
-                    }
-                    if !content.installed.isEmpty {
-                        section(L("On this iPhone"), content.installed)
-                    }
-                    if !content.available.isEmpty {
-                        section(L("From your sources"), content.available)
-                    } else if sources.urls.isEmpty {
-                        noSources
-                    } else if sources.isRefreshing {
-                        ProgressView().frame(maxWidth: .infinity)
-                    }
+                    page(mine: mine, all: all, content: content)
                 }
                 .padding(20)
                 .pageColumn()
                 .animation(.smooth(duration: 0.35), value: content)
+                .animation(.smooth(duration: 0.3), value: isSearching)
                 .animation(.smooth(duration: 0.3), value: engine.reach)
             }
+            .scrollDismissesKeyboard(.immediately)
             .background(AppBackground())
+            .onChange(of: isSearching) { _, searching in
+                if searching { hasSearched = true }
+            }
             .refreshable {
                 manager.load(quiet: true)
                 await sources.refresh()
@@ -243,9 +277,14 @@ struct HomeView: View {
     private var isInstalling: Bool { engine.isRunning || engine.isImportingIPA }
     private var isBusy: Bool { isInstalling || manager.isRefreshing || manager.isWorking }
 
+    /// The search as it's shown and as it counts, without the spaces around it.
+    private var query: String { searchText.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isSearching: Bool { !query.isEmpty }
+
     // MARK: Actions
 
     private func tap(_ tile: HomeGrid.Tile) {
+        isTyping = false
         if tile.isInstalled {
             selected = tile
         } else {
@@ -299,6 +338,38 @@ struct HomeView: View {
 
     // MARK: Pieces
 
+    /// The screen from top to bottom. `all` is every app, `content` what the
+    /// search leaves of them.
+    @ViewBuilder
+    private func page(mine: [RenewalRecord], all: HomeGrid.Content, content: HomeGrid.Content) -> some View {
+        SystemVersionLabel(version: engine.osVersionText)
+            .padding(.bottom, -8)
+        if isSearching || !all.installed.isEmpty || !all.available.isEmpty {
+            searchField
+        }
+        // Out of the way while searching, so what's found shows
+        // above the keyboard.
+        if !isSearching {
+            RenewalCard(manager: manager, records: mine)
+                .transition(.opacity)
+            if engine.showsConnectionNote {
+                PanelCard { ConnectionNote() }
+            }
+        }
+        if !content.installed.isEmpty {
+            section(L("On this iPhone"), content.installed)
+        }
+        if !content.available.isEmpty {
+            section(L("From your sources"), content.available)
+        } else if !isSearching, sources.urls.isEmpty {
+            noSources
+        } else if sources.isRefreshing {
+            ProgressView().frame(maxWidth: .infinity)
+        } else if isSearching, content.installed.isEmpty {
+            nothingFound.transition(.opacity)
+        }
+    }
+
     /// How the bar at the foot comes and goes.
     private var barTransition: AnyTransition {
         guard !reduceMotion else { return AnyTransition.opacity }
@@ -336,7 +407,7 @@ struct HomeView: View {
                     }
                     .buttonStyle(HomeTileStyle(), sound: .tap)
                     .contextMenu { menu(for: tile) }
-                    .modifier(TileEntrance(index: index))
+                    .modifier(TileEntrance(index: hasSearched ? 0 : index))
                 }
             }
         }
@@ -379,6 +450,65 @@ struct HomeView: View {
         case .working: return .working
         case .done, .failed: return nil
         }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(isTyping ? Theme.accent : Theme.muted)
+                .animation(.smooth(duration: 0.2), value: isTyping)
+                .accessibilityHidden(true)
+            TextField(L("Search apps"), text: $searchText)
+                .textFieldStyle(.plain)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($isTyping)
+                // Room for the button, which is laid over the field so its
+                // 44 points don't make the field taller.
+                .padding(.trailing, 24)
+        }
+        .fieldBackground()
+        // Opaque, so the page's grid doesn't run through the text.
+        .background(RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous).fill(Theme.card))
+        .overlay(alignment: .trailing) {
+            if !searchText.isEmpty {
+                Button { searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Theme.muted)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain, sound: .tap)
+                .accessibilityLabel(L("Clear"))
+                .transition(.opacity)
+            }
+        }
+        .animation(.smooth(duration: 0.2), value: searchText.isEmpty)
+    }
+
+    /// In place of the icons when the search finds none.
+    private var nothingFound: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "magnifyingglass")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(Theme.muted)
+                .accessibilityHidden(true)
+            Text(L("Nothing found for “%@”.", query))
+                .font(.headline)
+            Text(L("Search looks at the name, the developer and the bundle ID. The app may be in a source you haven't added."))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button(action: openSources) {
+                Label(L("Add a source"), systemImage: "plus")
+                    .font(.subheadline.weight(.medium))
+            }
+            .buttonStyle(SecondaryButtonStyle(), sound: .tap)
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 24)
     }
 
     private var noSources: some View {

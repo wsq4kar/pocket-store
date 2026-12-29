@@ -23,10 +23,11 @@ struct HomeTests {
     }
 
     private func listing(_ bundleID: String, name: String, version: String = "1.0",
-                         minimumOS: String = "15.0", source: String = "a") throws -> SourceListing {
+                         minimumOS: String = "15.0", source: String = "a",
+                         developer: String = "Someone") throws -> SourceListing {
         let json = """
         {"name": "Test", "apps": [
-          {"bundleIdentifier": "\(bundleID)", "name": "\(name)", "versions": [
+          {"bundleIdentifier": "\(bundleID)", "name": "\(name)", "developerName": "\(developer)", "versions": [
             {"version": "\(version)", "minOSVersion": "\(minimumOS)",
              "downloadURL": "https://example.com/\(source)/\(version).ipa"}]}
         ]}
@@ -71,6 +72,41 @@ struct HomeTests {
         ])
         #expect(content.available.count == 1)
         #expect(content.available.first?.listing?.app.latest?.version == "1.10")
+    }
+
+    // MARK: Search
+
+    @Test("A search finds apps by name, developer and bundle ID, whatever the case and accents")
+    func search() throws {
+        let content = HomeGrid.content(
+            mine: [record("com.example.player.ABCDE12345", name: "Музыка", days: 3)],
+            others: [],
+            listings: [try listing("org.sample.reader", name: "Café Reader", developer: "Zoë Quill"),
+                       try listing("org.sample.notes", name: "Notes", developer: "Reader Labs")])
+        func names(_ text: String) -> [String] {
+            let found = HomeGrid.search(content, for: text)
+            return (found.installed + found.available).map(\.name)
+        }
+        #expect(names("  ") == ["Музыка", "Café Reader", "Notes"])
+        #expect(names("музы") == ["Музыка"])
+        #expect(names("CAFE") == ["Café Reader"])
+        #expect(names("zoe") == ["Café Reader"])
+        #expect(names("example.player") == ["Музыка"])
+        // Every word counts, in any order and wherever it's found.
+        #expect(names("quill café") == ["Café Reader"])
+        #expect(names("quill notes").isEmpty)
+        // A letter or two isn't looked for in bundle IDs, which all have it.
+        #expect(names("or").isEmpty)
+        #expect(names("nothing like it").isEmpty)
+    }
+
+    @Test("Apps found by their name come before those found by the rest")
+    func searchOrder() throws {
+        let content = HomeGrid.content(mine: [], others: [], listings: [
+            try listing("org.sample.notes", name: "Notes", developer: "Reader Labs"),
+            try listing("org.sample.reader", name: "Reader"),
+        ])
+        #expect(HomeGrid.search(content, for: "reader").available.map(\.name) == ["Reader", "Notes"])
     }
 
     // MARK: Days left
