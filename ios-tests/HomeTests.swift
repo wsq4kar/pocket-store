@@ -92,6 +92,11 @@ struct HomeTests {
         #expect(names("CAFE") == ["Café Reader"])
         #expect(names("zoe") == ["Café Reader"])
         #expect(names("example.player") == ["Музыка"])
+        // Shown under the field, an installed app goes by an id of its own.
+        let shown = HomeGrid.results(content, for: "музы")
+        #expect(shown.map(\.name) == ["Музыка"])
+        #expect(shown.first?.isInstalled == true)
+        #expect(shown.first?.id != content.installed.first?.id)
         // Every word counts, in any order and wherever it's found.
         #expect(names("quill café") == ["Café Reader"])
         #expect(names("quill notes").isEmpty)

@@ -141,6 +141,7 @@ let russianStrings: [String: String] = [
     "Only the certificate SideInstaller signs with can be exported: the private key of any other stays on the device that asked Apple for it.": "Экспортировать можно только сертификат, которым подписывает SideInstaller: закрытый ключ любого другого остаётся на устройстве, которое запросило его у Apple.",
     "Wildcard App ID — it covers any bundle id under it, and can't carry app-specific capabilities.": "App ID с маской: подходит для любого bundle ID под ним, но не поддерживает возможности, привязанные к приложению.",
     "That .zip doesn't hold a .p12 and a .mobileprovision.": "В этом .zip нет файлов .p12 и .mobileprovision.",
+    "Search results": "Результаты поиска",
     "Search apps": "Поиск приложений",
     "Nothing found for “%@”.": "По запросу «%@» ничего не найдено.",
     "Search looks at the name, the developer and the bundle ID. The app may be in a source you haven't added.": "Поиск идёт по названию, разработчику и bundle ID. Возможно, приложение есть в источнике, который ещё не добавлен.",

@@ -67,6 +67,16 @@ enum HomeGrid {
                        available: found(in: content.available, words))
     }
 
+    /// What the search field shows under it: every app `text` finds, the
+    /// installed ones first. Those have their own place on the screen as well,
+    /// so here they go by another id.
+    static func results(_ content: Content, for text: String) -> [Tile] {
+        let found = search(content, for: text)
+        return found.installed.map {
+            Tile(id: "found|" + $0.id, name: $0.name, record: $0.record, listing: $0.listing)
+        } + found.available
+    }
+
     private static func found(in tiles: [Tile], _ words: [String]) -> [Tile] {
         var byName: [Tile] = []
         var byRest: [Tile] = []
@@ -161,20 +171,34 @@ struct HomeView: View {
         // Read so the days are counted again when the app comes back.
         let _ = engine.foregroundVisits
         let mine = records
-        let all = HomeGrid.content(mine: mine, others: others, listings: listings)
-        let content = HomeGrid.search(all, for: searchText)
+        let content = HomeGrid.content(mine: mine, others: others, listings: listings)
+        let offered = isSearching ? HomeGrid.results(content, for: searchText) : content.available
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    page(mine: mine, all: all, content: content)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        page(mine: mine, installed: content.installed, offered: offered)
+                    }
+                    .padding(20)
+                    .pageColumn()
+                    .animation(.smooth(duration: 0.35), value: content)
+                    .animation(.smooth(duration: 0.3), value: offered)
+                    .animation(.smooth(duration: 0.3), value: engine.reach)
                 }
-                .padding(20)
-                .pageColumn()
-                .animation(.smooth(duration: 0.35), value: content)
-                .animation(.smooth(duration: 0.3), value: isSearching)
-                .animation(.smooth(duration: 0.3), value: engine.reach)
+                .scrollDismissesKeyboard(.immediately)
+                // Up to the top of the screen, so what's found shows above the
+                // keyboard, once that is on its way.
+                .onChange(of: isTyping) { _, typing in
+                    guard typing else { return }
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(250))
+                        guard isTyping else { return }
+                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
+                            scroll.scrollTo(Self.searchID, anchor: .top)
+                        }
+                    }
+                }
             }
-            .scrollDismissesKeyboard(.immediately)
             .background(AppBackground())
             .onChange(of: isSearching) { _, searching in
                 if searching { hasSearched = true }
@@ -338,36 +362,45 @@ struct HomeView: View {
 
     // MARK: Pieces
 
-    /// The screen from top to bottom. `all` is every app, `content` what the
-    /// search leaves of them.
+    private static let searchID = "search"
+
+    /// The screen from top to bottom. What's above the search field doesn't
+    /// change with the search, and the field is always there, so it neither
+    /// jumps nor loses the keyboard. `offered` is what goes under it: the
+    /// sources' apps, or whatever the search finds.
     @ViewBuilder
-    private func page(mine: [RenewalRecord], all: HomeGrid.Content, content: HomeGrid.Content) -> some View {
+    private func page(mine: [RenewalRecord], installed: [HomeGrid.Tile],
+                      offered: [HomeGrid.Tile]) -> some View {
         SystemVersionLabel(version: engine.osVersionText)
             .padding(.bottom, -8)
-        if isSearching || !all.installed.isEmpty || !all.available.isEmpty {
-            searchField
+        RenewalCard(manager: manager, records: mine)
+        if engine.showsConnectionNote {
+            PanelCard { ConnectionNote() }
         }
-        // Out of the way while searching, so what's found shows
-        // above the keyboard.
-        if !isSearching {
-            RenewalCard(manager: manager, records: mine)
-                .transition(.opacity)
-            if engine.showsConnectionNote {
-                PanelCard { ConnectionNote() }
+        if !installed.isEmpty {
+            VStack(alignment: .leading, spacing: 16) {
+                heading(L("On this iPhone"))
+                grid(installed)
             }
         }
-        if !content.installed.isEmpty {
-            section(L("On this iPhone"), content.installed)
+        VStack(alignment: .leading, spacing: 16) {
+            heading(isSearching ? L("Search results") : L("From your sources"))
+            searchField
+            VStack(alignment: .leading, spacing: 16) {
+                if !offered.isEmpty {
+                    grid(offered)
+                } else if !isSearching, sources.urls.isEmpty {
+                    noSources
+                } else if sources.isRefreshing {
+                    ProgressView().frame(maxWidth: .infinity)
+                } else if isSearching {
+                    nothingFound.transition(.opacity)
+                }
+            }
+            // Room to stay at the top of the screen with few apps under it.
+            .frame(minHeight: isTyping || isSearching ? 480 : nil, alignment: .top)
         }
-        if !content.available.isEmpty {
-            section(L("From your sources"), content.available)
-        } else if !isSearching, sources.urls.isEmpty {
-            noSources
-        } else if sources.isRefreshing {
-            ProgressView().frame(maxWidth: .infinity)
-        } else if isSearching, content.installed.isEmpty {
-            nothingFound.transition(.opacity)
-        }
+        .id(Self.searchID)
     }
 
     /// How the bar at the foot comes and goes.
@@ -394,21 +427,23 @@ struct HomeView: View {
     /// As many icons to a row as fit, four on an iPhone.
     private static let columns = [GridItem(.adaptive(minimum: 68), spacing: 16, alignment: .top)]
 
-    private func section(_ title: String, _ tiles: [HomeGrid.Tile]) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text(title)
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: Self.columns, spacing: 20) {
-                ForEach(Array(tiles.enumerated()), id: \.element.id) { index, tile in
-                    Button { tap(tile) } label: {
-                        HomeTileView(tile: tile, ipa: ipa(of: tile), activity: activity(of: tile),
-                                     icons: icons)
-                    }
-                    .buttonStyle(HomeTileStyle(), sound: .tap)
-                    .contextMenu { menu(for: tile) }
-                    .modifier(TileEntrance(index: hasSearched ? 0 : index))
+    private func heading(_ title: String) -> some View {
+        Text(title)
+            .font(.headline)
+            .contentTransition(.opacity)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func grid(_ tiles: [HomeGrid.Tile]) -> some View {
+        LazyVGrid(columns: Self.columns, spacing: 20) {
+            ForEach(Array(tiles.enumerated()), id: \.element.id) { index, tile in
+                Button { tap(tile) } label: {
+                    HomeTileView(tile: tile, ipa: ipa(of: tile), activity: activity(of: tile),
+                                 icons: icons)
                 }
+                .buttonStyle(HomeTileStyle(), sound: .tap)
+                .contextMenu { menu(for: tile) }
+                .modifier(TileEntrance(index: hasSearched ? 0 : index))
             }
         }
     }
